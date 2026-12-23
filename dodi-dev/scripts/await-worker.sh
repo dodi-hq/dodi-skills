@@ -198,7 +198,7 @@ while :; do
       last_mtime="$mtime"; last_change="$now"
     fi
     # Content check on the FINAL LINES only.
-    if tail -n "$tail_lines" "$file" | grep -q '"stop_reason"[[:space:]]*:[[:space:]]*"end_turn"'; then
+    if grep -q '"stop_reason"[[:space:]]*:[[:space:]]*"end_turn"' < <(tail -n "$tail_lines" "$file"); then
       # Truncation guard: a large final record flushes in multiple writes. Confirm
       # completeness — a trailing newline — before extracting, RE-CHECKING after
       # each short sleep (up to a few tries) rather than extracting after a single
