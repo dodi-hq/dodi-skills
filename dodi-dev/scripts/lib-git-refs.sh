@@ -29,3 +29,36 @@ resolve_branch_tip() {
   tip="$(git rev-parse --verify -q "refs/heads/$branch" 2>/dev/null)" && { printf '%s\n' "$tip"; return 0; }
   return 1
 }
+
+# commit_of_hex <hex>
+# Prints the full id of the one commit the hex object name <hex> abbreviates,
+# resolved as an object, never as a ref (KPR-797 pre-PR r32, finding 1's
+# sweep): git resolves an abbreviated name through refs first, so a branch or
+# tag named like the merge SHA (`git branch <sha7> <unmerged>`) answered for
+# it. `rev-parse --disambiguate` lists objects only; exactly one of them must
+# be a commit. Returns 2 (nothing printed) for no such commit, several, or a
+# failed read.
+commit_of_hex() {
+  git rev-parse --disambiguate="$1" | python3 -I -c '
+import re, subprocess, sys
+raw = sys.stdin.buffer.read()
+try:
+    text = raw.decode("ascii")
+except UnicodeDecodeError:
+    sys.exit(2)
+if text and not text.endswith("\n"):
+    sys.exit(2)
+objs = text.split("\n")[:-1] if text else []
+if any(not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", o) or not o.startswith(sys.argv[1]) for o in objs):
+    sys.exit(2)
+commits = []
+for o in objs:
+    p = subprocess.run(["git", "cat-file", "-t", o], stdin=subprocess.DEVNULL, capture_output=True)
+    if p.returncode != 0:
+        sys.exit(2)
+    if p.stdout == b"commit\n":
+        commits.append(o)
+if len(commits) != 1:
+    sys.exit(2)
+print(commits[0])' "$1"
+}

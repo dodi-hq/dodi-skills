@@ -1,0 +1,230 @@
+{
+  "schemaVersion": "1.0.0",
+  "pools": {
+    "claude": {
+      "maxConcurrent": 3
+    },
+    "openai": {
+      "maxConcurrent": 3
+    },
+    "xai": {
+      "maxConcurrent": 3
+    }
+  },
+  "availability": {
+    "attemptsPerCandidate": 3,
+    "retrySpacingMs": 60000,
+    "observationTtlMs": 1800000
+  },
+  "routes": {
+    "Frontier": {
+      "hard": [
+        {
+          "cli": "claude",
+          "model": "claude-opus-5-5",
+          "effort": "xhigh",
+          "pool": "claude",
+          "tier": "Frontier"
+        },
+        {
+          "cli": "claude",
+          "model": "fable",
+          "effort": "high",
+          "pool": "claude",
+          "tier": "Frontier"
+        },
+        {
+          "cli": "codex",
+          "model": "gpt-6-astra",
+          "effort": "high",
+          "pool": "openai",
+          "tier": "Frontier"
+        }
+      ],
+      "deferred": [
+        {
+          "cli": "claude",
+          "model": "claude-opus-5-5",
+          "effort": "xhigh",
+          "pool": "claude",
+          "tier": "Frontier"
+        },
+        {
+          "cli": "claude",
+          "model": "fable",
+          "effort": "high",
+          "pool": "claude",
+          "tier": "Frontier"
+        },
+        {
+          "cli": "codex",
+          "model": "gpt-6-astra",
+          "effort": "high",
+          "pool": "openai",
+          "tier": "Frontier"
+        },
+        {
+          "cli": "codex",
+          "model": "gpt-6-sol",
+          "effort": "xhigh",
+          "pool": "openai",
+          "tier": "Capable"
+        },
+        {
+          "cli": "grok",
+          "model": "grok-4.7",
+          "effort": "xhigh",
+          "pool": "xai",
+          "tier": "Capable"
+        }
+      ]
+    },
+    "Capable": {
+      "none": [
+        {
+          "cli": "claude",
+          "model": "opus",
+          "effort": "high",
+          "pool": "claude",
+          "tier": "Capable"
+        }
+      ]
+    },
+    "Standard": {
+      "none": [
+        {
+          "cli": "claude",
+          "model": "sonnet",
+          "effort": "session-default",
+          "pool": "claude",
+          "tier": "Standard"
+        }
+      ]
+    }
+  },
+  "gates": {
+    "review-early": {
+      "Capable": {
+        "none": [
+          {
+            "cli": "codex",
+            "model": "gpt-6.1-sol",
+            "effort": "xhigh",
+            "pool": "openai",
+            "tier": "Capable"
+          },
+          {
+            "cli": "grok",
+            "model": "grok-4.7",
+            "effort": "xhigh",
+            "pool": "xai",
+            "tier": "Capable"
+          },
+          {
+            "cli": "claude",
+            "model": "opus",
+            "effort": "high",
+            "pool": "claude",
+            "tier": "Capable"
+          }
+        ]
+      }
+    },
+    "review-final": {
+      "Frontier": {
+        "hard": [
+          {
+            "cli": "codex",
+            "model": "gpt-6.1-sol",
+            "effort": "xhigh",
+            "pool": "openai",
+            "tier": "Frontier"
+          },
+          {
+            "cli": "claude",
+            "model": "fable",
+            "effort": "high",
+            "pool": "claude",
+            "tier": "Frontier"
+          },
+          {
+            "cli": "codex",
+            "model": "gpt-6-astra",
+            "effort": "high",
+            "pool": "openai",
+            "tier": "Frontier"
+          },
+          {
+            "cli": "claude",
+            "model": "claude-opus-5-5",
+            "effort": "xhigh",
+            "pool": "claude",
+            "tier": "Frontier"
+          }
+        ],
+        "deferred": [
+          {
+            "cli": "codex",
+            "model": "gpt-6.1-sol",
+            "effort": "xhigh",
+            "pool": "openai",
+            "tier": "Frontier"
+          },
+          {
+            "cli": "claude",
+            "model": "fable",
+            "effort": "high",
+            "pool": "claude",
+            "tier": "Frontier"
+          },
+          {
+            "cli": "codex",
+            "model": "gpt-6-astra",
+            "effort": "high",
+            "pool": "openai",
+            "tier": "Frontier"
+          },
+          {
+            "cli": "claude",
+            "model": "claude-opus-5-5",
+            "effort": "xhigh",
+            "pool": "claude",
+            "tier": "Frontier"
+          },
+          {
+            "cli": "codex",
+            "model": "gpt-6-sol",
+            "effort": "xhigh",
+            "pool": "openai",
+            "tier": "Capable"
+          },
+          {
+            "cli": "grok",
+            "model": "grok-4.7",
+            "effort": "xhigh",
+            "pool": "xai",
+            "tier": "Capable"
+          }
+        ]
+      },
+      "Capable": {
+        "none": [
+          {
+            "cli": "codex",
+            "model": "gpt-6.1-sol",
+            "effort": "xhigh",
+            "pool": "openai",
+            "tier": "Capable"
+          },
+          {
+            "cli": "claude",
+            "model": "opus",
+            "effort": "high",
+            "pool": "claude",
+            "tier": "Capable"
+          }
+        ]
+      }
+    }
+  }
+}

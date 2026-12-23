@@ -1,12 +1,16 @@
 ---
 name: pickup
-description: Use when starting work on a ticket — creates a worktree, reads ticket context, and gets you ready to implement
+description: Use when starting work on a ticket with no epic parent (the fast lane) — creates a worktree from main, reads ticket context, and routes the ticket to a PR straight to main
 model: sonnet
 ---
 
 # Pickup
 
 Pick up a ticket and set up an isolated workspace for it.
+
+## Fast lane
+
+Every ticket with no epic parent takes the fast lane. Read [fast-lane.md](fast-lane.md) once the ticket is looked up (step 3): blocked-by waits, the spec-and-plan pass, one reviewer to clean, and a PR straight to main. An epic child is not picked up here: its epic's lanes own it.
 
 ## Input
 
@@ -58,8 +62,7 @@ Either a ticket reference (e.g., `DOD-152`) or a description to search for.
 
 ## Notes
 
-- **Hotfix pickup:** a `hotfix`-labeled ticket (declared at filing time — see `file-ticket` § Hotfix) is a manual hotfix pickup — it runs here on the single-ticket path, **outside the epic machinery** (the resident driver never selects it). 0.16.0 ships the declaration slot and this route-around; the full minimal-gate hotfix path (verify + one review + human deploy word + mandatory debt ticket) is a follow-up standalone release.
+- **Hotfix:** a `hotfix`-labeled ticket (`file-ticket` § Hotfix) takes the fast lane; the resident driver never selects it.
 - Base new worktrees on the main branch (usually `master` or `main`)
 - If the branch already exists, offer to use it or suggest a different name
 - The ticket ID is the branch name for traceability
-- After pickup, the next step is typically `dodi-dev:write-plan`

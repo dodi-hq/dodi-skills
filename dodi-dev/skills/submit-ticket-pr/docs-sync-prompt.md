@@ -1,19 +1,21 @@
 # Docs-Sync Worker Prompt Template
 
-Dispatch at Frontier tier (`model: fable` on Claude Code; runtime-native executor per `epic-orchestrator/execution-model.md` § 2). One prompt, two seats, distinguished by mode — the executing session performs the Frontier-policy lookup immediately before writing the pin (AGENTS.md § Frontier Availability Policy):
+One prompt, **two seats**, distinguished by mode — dispatch at the tier this mode declares, and the in-block self-declaration must match that pin:
 
-- **child mode** (delivery, before verification and the combined final): policy **soft** — `opus` substitutes, attributed, no make-up; the epic sweep is the designed backstop.
-- **epic-sweep mode** (`submit-epic-pr` attempt start): policy **hard** — runtime-local Frontier unavailable after bounded retries ⇒ `pending-capacity` park; the epic PR does not open with an unswept docs surface.
+- **child mode** (delivery, before verification and the combined final): **Capable tier** (`model: opus` on Claude Code), `high` effort — routing request `Capable, none`, **no Frontier policy**: no exhaustion route and no routing substitution for this seat; an ordinary dispatch failure is handled as an ordinary dispatch failure. The epic sweep is the designed backstop.
+- **epic-sweep mode** (`submit-epic-pr` attempt start): **Frontier tier**, `high` effort, routing request `Frontier, hard`, no gate — no automatic substitution; the executing session resolves the executor per `epic-orchestrator/execution-model.md` § 2 (the native short-cut where it applies, else the routed walk). When the walk ends `exhausted` or `wait`, route by executing-session kind per `config/router/README.md` § Policies, `hard`: a resident driver takes the `pending-capacity` park, a manual lane session stops (on `exhausted` it puts the `operator-choice` offer to the present operator). The epic PR does not open with an unswept docs surface.
+
+**Unavailability, in epic-sweep mode** — the only mode with a Frontier policy — is the routed walk ending `exhausted` or `wait`; the walk's routed stderr line is the evidence. A transient operational failure is not unavailability and keeps its existing stop/block route. Either qualified Frontier executor satisfies this seat outright, natively or headlessly, with no routing substitution and no make-up debt.
 
 The worker judges whether the diff makes the module-level agent metadata files (`CLAUDE.md` / `AGENTS.md`, per module and sub-module) false, incomplete, or misleading — and makes the smallest true edit when it does. It edits doc files in the worktree; **the walking session commits** (single-writer discipline). "No update needed" is a decision with a recorded reason, never a silent skip.
 
 ```
-Agent tool (general-purpose, `model: fable` on Claude Code; use the runtime-native Frontier pin elsewhere):
+Agent tool (general-purpose, `model: opus` on Claude Code in child mode, and in epic-sweep mode `model: fable` only where the native short-cut seats a Fable candidate; elsewhere, and whenever the request's first table candidate is not one this runtime's native dispatch can seat as routed, the routed `ai-dispatch.sh` launch per `epic-orchestrator/execution-model.md` § 2):
   description: "Docs-sync ([child|epic-sweep]) for [TICKET_OR_EPIC_ID]"
   prompt: |
-    You are the docs-sync judge (Frontier tier, xhigh effort; or
-    the tier and effort this dispatch's Frontier-policy lookup substitutes, per
-    AGENTS.md § Frontier Availability Policy). For a change about to become a PR:
+    You are the docs-sync judge (Frontier tier, high effort in epic-sweep mode;
+    Capable tier, high effort in child mode — match this dispatch's pin).
+    For a change about to become a PR:
     module-level CLAUDE.md / AGENTS.md files are ground truth for every future session that
     works in this repo; your job is to decide whether this diff made any of
     them stale — and to fix exactly that, nothing more.

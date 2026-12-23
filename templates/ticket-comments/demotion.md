@@ -18,9 +18,11 @@ Ticket: `<ticket-id>`
 
 `rework-origin: <spec|plan> caught-at=<gate>/<round>/<tier>`
 
-`gate-ledger: <gate> rounds=<n> findings=<b/a[,b/a...]> outcome=escalated final=<tier>@<effort>[ tier-degraded(fable@<effort>→<tier>@<effort>,<policy>)]` `<only when the demotion closes a looped review gate>`
+`gate-ledger: <gate> rounds=<n> findings=<b/a[,b/a...]> outcome=escalated final=<tier>@<effort>` `<only when the demotion closes a looped review gate>`
 
-`review-executor: <gate>/<round> runtime=<claude-code|codex|grok-build> model=<native-dispatch-pin> effort=<native-requested-effort|inherited> source=dispatch` `<repeat once per completed round beside the escalated gate ledger>`
+- Routing substitutions: `<none | one per substituted dispatch or main-loop proceed: run_id, decidedAt where a record exists, requested tier@policy → executor, kind>`
+
+`review-executor: <gate>/<round> runtime=<claude-code|codex|grok-build> pool=<claude|openai|xai> model=<native-dispatch-pin> effort=<native-requested-effort|inherited> source=dispatch` `<repeat once per completed round beside the escalated gate ledger>`
 
 ## Why Automation Cannot Continue
 

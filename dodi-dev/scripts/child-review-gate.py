@@ -3,7 +3,6 @@
 import argparse
 import hashlib
 import json
-import os
 import re
 import sys
 from pathlib import Path
@@ -14,8 +13,26 @@ def require(condition, message):
         raise ValueError(message)
 
 
+# Python's `json` accepts the non-standard literals `NaN`, `Infinity` and
+# `-Infinity`; they are not JSON, and a receipt carrying one — even in a field
+# the helper never inspects — is refused here, so the same bytes are read the
+# same way by every strict JSON parser (KPR-596 § 4, P1). The rest of the seam
+# was enumerated by running node 26 and python3 over the same bytes, not
+# recalled: duplicate keys, a lone surrogate escape, `\/`, escaped NUL, a raw
+# U+2028 inside a string and oversized integers are accepted by both; a
+# leading BOM, trailing commas, single quotes, unquoted keys, a leading `+`,
+# leading zeros, hex, bare/trailing decimal points, raw control characters in
+# strings, `\x` escapes, non-JSON whitespace (VT, FF, NBSP, U+2028) and
+# trailing garbage are refused by both. Only these three literals divide the
+# seams in the direction that matters. (Invalid UTF-8 divides it the other way
+# — Python raises UnicodeDecodeError, a ValueError, while JS substitutes U+FFFD
+# — which is helper-stricter and so never a false pass.)
+def reject_js_nonstandard(literal):
+    raise ValueError(f"{literal} is not JSON; a receipt carrying it is refused")
+
+
 def read(path):
-    value = json.loads(Path(path).read_text())
+    value = json.loads(Path(path).read_text(), parse_constant=reject_js_nonstandard)
     require(isinstance(value, dict), "expected JSON object")
     return value
 
@@ -35,8 +52,34 @@ def identity(value):
     return value
 
 
-def check(record, current):
+MANUAL_TARGET_EFFORT = {"grok@xhigh": "xhigh", "opus@high": "high"}
+
+# A receipt that carries either of these keys claims the retired transport
+# envelope (KPR-552): fail closed, so such a record can never pass this slot
+# without the checks that envelope carried (KPR-552 A7).
+RETIRED_KEYS = ("reports", "proposal")
+
+
+def operator_choice(record, reviewed):
+    """Return the effort the receipt must carry for the declared manual target."""
+    choice = record.get("operator_choice")
+    require(isinstance(choice, dict), "missing operator-choice record")
+    require(choice.get("kind") == "manual-lane-session",
+            "operator-choice kind must be manual-lane-session")
+    require(identity(choice.get("identity")) == reviewed,
+            "operator-choice identity does not match the reviewed identity")
+    target = choice.get("executor")
+    require(target in MANUAL_TARGET_EFFORT,
+            "operator-choice executor must be grok@xhigh or opus@high")
+    require(all(nonempty(choice.get(k)) for k in ("direction_ref", "frontier_exhaustion_ref")),
+            "missing operator direction or Frontier exhaustion evidence")
+    return MANUAL_TARGET_EFFORT[target]
+
+
+def check(record, current, manual_operator_choice=False):
     require(type(record.get("schema")) is int and record["schema"] == 1, "unsupported review schema")
+    require(not any(key in record for key in RETIRED_KEYS),
+            "a receipt carries no reports or proposal (retired transport keys); renew the review through Frontier")
     reviewed = identity(record.get("identity"))
     live = identity(current.get("identity"))
     require(reviewed == live, "stale review identity; Frontier renewal required")
@@ -51,8 +94,22 @@ def check(record, current):
     require(coherence.get("flags") == [], "missing flags or unresolved Gate 1 flag")
     executor = record.get("executor", {})
     require(isinstance(executor, dict), "invalid executor record")
-    require(executor.get("tier") == "Frontier" and executor.get("policy") == "hard"
-            and executor.get("qualified") is True, "qualified hard Frontier evidence required")
+    if manual_operator_choice:
+        require(executor.get("tier") == "Capable" and executor.get("policy") == "operator-choice"
+                and executor.get("qualified") is False,
+                "manual operator-choice requires an unqualified Capable operator-choice record")
+        require(executor.get("effort") == operator_choice(record, reviewed),
+                "executor effort does not equal the operator-choice target effort")
+    else:
+        require(executor.get("tier") == "Frontier" and executor.get("policy") == "hard"
+                and executor.get("qualified") is True, "qualified hard Frontier evidence required")
+        # The two receipt shapes are mutually exclusive. A qualified Frontier
+        # receipt carrying an operator_choice block is a stale or spliced
+        # record, never a Frontier approval with a harmless leftover — checked
+        # AFTER the Frontier predicate so a manual receipt offered without
+        # --manual-operator-choice still fails on the predicate that explains it.
+        require("operator_choice" not in record,
+                "qualified Frontier receipt must carry no operator-choice record")
     require(all(nonempty(executor.get(k)) for k in ("model", "effort", "evidence")),
             "missing native executor provenance")
     verification = record.get("verification", {})
@@ -69,26 +126,23 @@ def main():
     check_parser = sub.add_parser("check")
     check_parser.add_argument("review")
     check_parser.add_argument("current")
+    check_parser.add_argument("--manual-operator-choice", action="store_true",
+                              help="accept an attributed Capable operator-choice receipt; manual sessions only")
     context_parser = sub.add_parser("context")
     context_parser.add_argument("snapshot")
-    sub.add_parser("require-kernel")
     args = parser.parse_args()
     try:
-        if args.command == "require-kernel":
-            if os.environ.get("FLORIST_UNIT"):
-                require(os.environ.get("FLORIST_CHILD_REVIEW_CONTRACT") == "frontier-pre-pr-v1",
-                        "Florist child-review companion is not enabled; blocked reason=worker-blocked")
-            print("child-review kernel capability ok")
-        elif args.command == "context":
+        if args.command == "context":
             snapshot = read(args.snapshot)
-            required = {"epic_id", "approved_intent", "gate1_signoff", "canon",
-                        "register_entries", "siblings", "spec", "plan"}
+            required = {"approved_intent", "gate1_signoff", "canon",
+                        "register_entries", "siblings", "spec", "plan", "epic_id"}
             require(required <= snapshot.keys(), "incomplete context snapshot")
             require(all(snapshot[k] is not None for k in required), "unknown context input")
             payload = json.dumps(snapshot, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
             print(hashlib.sha256(payload.encode()).hexdigest())
         else:
-            check(read(args.review), read(args.current))
+            check(read(args.review), read(args.current),
+                  manual_operator_choice=args.manual_operator_choice)
             print("child-review coverage current")
     except (ValueError, OSError, TypeError) as exc:
         print(f"child-review gate: {exc}", file=sys.stderr)

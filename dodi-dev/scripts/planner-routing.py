@@ -4,16 +4,17 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import sys
 
 
+# Frontier has no fixed native alias: its writer is the routed request, resolved
+# per execution-model.md § 2 (ruling 45's Opus 5.5 @ xhigh goes via ai-dispatch.sh).
 SEATS = {
     "standard": ("sonnet", "session-default", "none"),
     "capable": ("opus", "high", "none"),
-    "frontier": ("fable", "xhigh", "deferred"),
+    "frontier": (None, "high", "deferred"),
 }
 FIELDS = {"schema", "spec_path", "spec_sha256", "planner_tier", "reason", "source", "review_ref"}
 
@@ -27,7 +28,7 @@ def spec_identity(spec_path):
 
 
 def legacy_tier(mode, epic_tier):
-    return "capable" if mode == "autonomous" and epic_tier != "capable" else "frontier"
+    return "frontier"
 
 
 def validate(record, spec_path, mode, epic_tier):
@@ -54,7 +55,6 @@ def validate(record, spec_path, mode, epic_tier):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("require-kernel")
     check = sub.add_parser("check")
     check.add_argument("record")
     check.add_argument("spec_path")
@@ -63,15 +63,10 @@ def main():
     legacy.add_argument("spec_path")
     legacy.add_argument("--review-ref", required=True)
     for command in (check, legacy):
-        command.add_argument("--mode", choices=("manual", "autonomous"), required=True)
+        command.add_argument("--mode", choices=("manual",), required=True)
         command.add_argument("--epic-tier", choices=("standard", "capable"))
     args = parser.parse_args()
     try:
-        if args.command == "require-kernel":
-            if os.environ.get("FLORIST_UNIT") and os.environ.get("FLORIST_PLANNER_ROUTING_CONTRACT") != "spec-review-planner-v1":
-                raise ValueError("missing planner transport capability; blocked reason=worker-blocked")
-            print("planner transport available" if os.environ.get("FLORIST_UNIT") else "manual mode: kernel not required")
-            return 0
         if args.command == "legacy":
             record = {
                 "schema": 1, "spec_path": args.spec_path,
