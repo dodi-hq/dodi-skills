@@ -2,14 +2,14 @@
   "name": "dodi-skills",
   "description": "Dodi skills plugins for Claude Code",
   "owner": {
-    "name": "Dodi HQ",
-    "email": "may@dodihome.com"
+    "name": "DodiHome",
+    "email": "info@dodihome.com"
   },
   "plugins": [
     {
       "name": "dodi-dev",
       "description": "Dev workflow, local epic orchestration, and PR lifecycle skills",
-      "version": "0.23.1",
+      "version": "0.41.0",
       "source": "./dodi-dev"
     }
   ]

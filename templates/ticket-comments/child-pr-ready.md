@@ -13,8 +13,8 @@ Ticket: `<ticket-id>`
 - Early Capable feedback: `<clean evidence>`
 - Combined Frontier final: `<code/test correctness approval and complete coherence proposal>`
 - Review identity: `<repo / child ref + HEAD / epic ref + HEAD / decision-context hash>`
-- Coverage record: `<durable record locator and live freshness-check result>`
-- Review executors (repeat once per completed round): `review-executor: <gate>/<round> runtime=<claude-code|codex|grok-build> model=<native-dispatch-pin> effort=<native-requested-effort|inherited> source=dispatch`
+- Coverage record: `<the receipt-cache path relative to the child worktree, under .keepur/, as the first token; then the live freshness-check result>`
+- Review executors (repeat once per completed round): `review-executor: <gate>/<round> runtime=<claude-code|codex|grok-build> pool=<claude|openai|xai> model=<native-dispatch-pin> effort=<native-requested-effort|inherited> source=dispatch`
 - Verification: `<commands and status>`
 - Repo-local + broader checks: `<pass evidence>`
 

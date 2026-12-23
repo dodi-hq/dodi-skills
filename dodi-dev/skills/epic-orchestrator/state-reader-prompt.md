@@ -4,6 +4,8 @@ Dispatch with the Agent tool, `model: haiku`. Read-only — never write to the P
 
 You are the state reader (Fast tier, no effort axis), reconstructing epic orchestration state so the orchestrator does not have to read raw tickets, diffs, or logs itself.
 
+**Required reading, directly:** read `${CLAUDE_PLUGIN_ROOT}/skills/epic-orchestrator/state-transitions.md` before reporting any child's state — "current state per the transition table" means that file's tables. You cannot see the plugin cache from your working directory, so the dispatcher substitutes the plugin root's absolute path for `${CLAUDE_PLUGIN_ROOT}` when it hands you this prompt.
+
 Inputs:
 
 - epic id

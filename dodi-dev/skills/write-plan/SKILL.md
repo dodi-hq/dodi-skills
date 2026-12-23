@@ -1,11 +1,11 @@
 ---
 name: write-plan
-description: Use when you have a spec or requirements and need to create a step-by-step implementation plan before coding
+description: Use when a spec or requirements exist and a step-by-step implementation plan is needed before coding
 ---
 
 # Write Plan
 
-Decompose an approved specification into ordered, bounded, verifiable implementation tasks. Define outcomes, dependencies, constraints, and completion criteria with enough context for an engineer new to the codebase. Do not write implementation code or pseudocode.
+A plan is a **todo list of outcomes** in dependency order plus **one Testing Contract**. The approved spec is the contract and the implementer owns the code; the plan adds only the order of work and how each step is judged done. It never restates the spec and never carries implementation code or pseudocode.
 
 **Save plans to:** `docs/plans/YYYY-MM-DD-<feature-name>.md`
 
@@ -13,16 +13,7 @@ Decompose an approved specification into ordered, bounded, verifiable implementa
 
 ## Scope Check
 
-If the spec covers multiple independent subsystems, break into separate plans — one per subsystem. Each plan should produce working, testable software on its own.
-
-## File Structure
-
-Before defining tasks, identify the relevant components and known files, their responsibilities, and established patterns. Give verified paths where known; describe a new component's responsibility and placement without inventing speculative line numbers or prescribing local helpers and internal names.
-
-- Each file: one clear responsibility, well-defined interface
-- Files that change together should live together
-- Follow established codebase patterns
-- Prefer smaller focused files over large ones
+Write one plan per independent subsystem the spec covers, each producing working, testable software on its own.
 
 ## Plan Document Header
 
@@ -33,11 +24,7 @@ Before defining tasks, identify the relevant components and known files, their r
 
 **Goal:** [One sentence]
 
-**Implementation approach:** [Brief approach carrying forward approved product and architecture decisions; link the spec requirements]
-
-**Dependency order:** [Ordered tasks and prerequisites; identify any dependency outside this plan]
-
-**Tech Stack:** [Key technologies]
+**Approach:** [Two or three sentences carrying forward the approved decisions; link the spec]
 
 ## Testing Contract
 
@@ -98,65 +85,62 @@ Before defining tasks, identify the relevant components and known files, their r
 ## Task Structure
 
 ```markdown
-### Task N: [Component Name]
+## Tasks
 
-**Outcome / spec coverage:** [Observable result and linked spec requirements]
-
-**Components and known files:**
-- [Component or verified file path]: [Responsibility and expected area of change]
-- [Existing interface/pattern reference]: [What to reuse and which constraints apply]
-- [Existing test location or harness]: [Relevant coverage]
-
-**Dependencies:** [Earlier task outcomes or external prerequisites; none if independent]
-
-**Interfaces, compatibility, and invariants:** [Approved shared contracts and observable behavior that must remain true, including across task boundaries]
-
-**Acceptance criteria:** [Observable success conditions; link shared criteria where applicable]
-
-**Verification:**
-- Tests and critical failure cases: [Behaviors/assertions and regression surface, linked to the Testing Contract]
-- Harness/environment: [Services, fixtures, setup prerequisites; none if not needed]
-- Run: [Verified command, or where/how to discover it before verification]
-- Expected: [Observable results that demonstrate acceptance and invariant preservation]
-
-- [ ] Deliver [bounded outcome] using [established pattern] within the constraints above.
-- [ ] Verify the acceptance criteria and critical failure cases; record command results.
-- [ ] Commit the completed task.
+- [ ] **Task N: [outcome in a few words]** — [what holds when done, one clause] (spec § X)
+  - Depends on: [task numbers, an external prerequisite, or none]
+  - Done when: [Testing Contract flows or a command, by name]
+  - Note: [a cross-task invariant; omit the line when there is none]
 ```
 
-For example, a task for an approved idempotent request contract can require repeated delivery of the same request to produce one persisted result, link the existing request handler and transaction pattern, and require tests for concurrent duplicates and retry after failure. The task states the approved invariant and how to observe it; function bodies and helper design are left to the implementer.
+For example: `**Task 2: duplicate deliveries persist once** — repeated delivery of one request yields one stored result (spec § 4.2)`, depending on Task 1, done when the Testing Contract's concurrent-duplicate and retry-after-failure flows pass. That is the whole task: the spec reference **is** the detail.
+
+- One task is one committable outcome, in dependency order.
+- The outcome clause never lists what the cited section does — its steps, rows, rules or literals. A clause that enumerates is restating: cut it to the reference.
+- Done-when names the flows (Critical Flows, or spec flow ids) or a command; never an assertion, and never an unnamed "the X flows pass".
+- A carried Recommendation is cited by number and spec section, never copied.
+- The Testing Contract appears **once** (once per child on a spec-and-plan ticket, below). Its Minimum assertions cite the spec's test section where one exists, adding only what it leaves open.
+
+## Size
+
+The plan body — everything outside the Testing Contract — stays under the ceiling `"${CLAUDE_PLUGIN_ROOT}/scripts/mature-step.sh" plan-size --spec <spec> --planner-tier <tier> [--plan <plan>]` answers, which gives a difficult decomposition (`planner_tier: capable` or `frontier`) more room for sequencing and cross-task invariants; a task rarely needs more than 60 words. A plan past its ceiling is restating the spec — cut it, do not justify it.
+
+## Over-prescription
+
+Each of these is a plan-review Issue, not thoroughness: restated spec content; acceptance-criteria tables; per-site or per-file lists; literal expected values; line references (`path:NNN`), verified or not; file-by-file structure; prescribed helpers, internal names, or the wording of comments and docs; implementation code or pseudocode; a Testing Contract restated per task. The implementer's own grep is the locator, and a line number is stale at the first commit.
 
 ## Guidelines
 
-- Make each task bounded, coherent, independently understandable, and detailed in proportion to risk. Reference shared plan sections explicitly instead of repeating them.
-- Name known files/components and explain the relevant responsibilities and patterns. "Add validation" or "similar to X" alone is insufficient: identify the required behavior, constraints, and acceptance criteria.
-- Do not prescribe implementation code, pseudocode, line-by-line edits, speculative line numbers, function bodies, local helpers, or internal naming. References to existing interfaces, schemas, and patterns, and verification commands with expected results, are useful and allowed.
-- Use verified verification commands with observable expected results; when a command is not yet known, name its discovery location or step. Preserve the full Testing Contract.
-- Carry forward approved decisions. Missing decisions that change product behavior, scope, architecture, or shared contracts return to specification; routine coding choices belong to the implementer within the plan's constraints.
-- Write tests where they add value — skip tests for trivial getters/setters/CRUD
-- DRY, YAGNI, frequent commits
+- Carry forward approved decisions. A missing decision that changes product behavior, scope, architecture, or shared contracts returns to specification; routine coding choices belong to the implementer.
+- Use verified commands with observable results in the Testing Contract; when a command is not yet known, name where it is discovered.
+- Require tests where they add value — skip trivial getters/setters/CRUD.
+
+## Spec-and-plan tickets
+
+A ticket labeled `type:spec-and-plan` delivers its spec plus **filed implementing children**, not code and not one large plan. Its plan is the ordered list of those children — per child a title, its task list, and that child's own Testing Contract (the one case where a plan carries more than one) — under the same size ceiling. After clean plan review, file each child with `dodi-dev:file-ticket` (it registers the dependency order), its task list and Testing Contract as the body.
 
 ## Epic Orchestration Planning Gates
 
 - A ticket may enter planning only after human spec signoff or explicit delegation.
-- Every implementation plan must include the full Testing Contract template with required test groups, critical flows, regression surface, commands, harness requirements, non-required rationale, and verification rules.
-- The Testing Contract must state whether unit, integration, and e2e tests are required, their scope, why they are required or not required, minimum assertions, harness status, and commands or discovery requirements.
-- Missing harness is not a skip reason; the plan must require setup or a concrete blocker.
-- Apply `ready-to-implement` only after clean plan review and dependency check.
+- Every implementation plan carries the full Testing Contract template above, every section filled; its Verification Rules bind the delivery lane.
+- Only `mature-step.sh transition` arms `ready-to-implement`.
 - Missing product behavior, architecture, shared-contract, or scope decisions return the ticket to the spec lane.
 
 ## Drafting Delegation
 
 - **Interactive sessions:** draft the plan in the main loop — the dialogue context is the input. State the planner recommendation and actual operator-selected session separately; do not claim prose set the model or effort.
-- **Mature lane** (manual, resident driver, or Florist): delegate drafting to a plan-writer subagent (see plan-writer-prompt.md), explicitly pinned from the validated planner-routing record; the main loop only runs the review loop on the returned draft. Validate and use the same choice for each fresh revision writer while the spec remains approved.
-- **Research dispatches** (either mode): codebase exploration, test-harness orientation, and external/integration API research go to workers pinned at Standard tier (`model: sonnet` on Claude Code), returning ~20-line digests with source links. Never let a research dispatch inherit the session model.
+- **Mature lane** (manual or resident driver): delegate drafting to a plan-writer subagent (see plan-writer-prompt.md), explicitly pinned from the validated planner-routing record; the main loop only runs the review loop on the returned draft. Validate and use the same choice for each fresh revision writer while the spec remains approved.
+- **Research dispatches** (either mode): codebase exploration, test-harness orientation, and external/integration API research go to workers pinned at `"${CLAUDE_PLUGIN_ROOT}/scripts/mature-step.sh" seat research [--epic-tier <token|absent>]`'s answer, returning ~20-line digests with source links. Never let a research dispatch inherit the session model.
 
 ## Plan Review Loop
 
+**Fast lane** (no epic parent): [fast-lane.md](../pickup/fast-lane.md) governs this loop and its handoff.
+
 After completing each chunk (≤1000 lines):
 
-1. Dispatch plan-reviewer subagent (see plan-reviewer-prompt.md). Its tier/availability policy is unchanged; planner-tier never lowers a review seat. Its delivery-tier verdict remains an independent post-decomposition judgment.
-2. Dispatch a **fresh plan-writer** in revision mode (plan path + findings + round — the Revision round block in plan-writer-prompt.md), then a **fresh reviewer** carrying the writer's Findings block as prior round; repeat until approved (max 5 iterations). Never re-enter the previous writer or reviewer (`execution-model.md` § 1, one-shot). Interactive sessions, which draft in the main loop, apply the fixes in the main loop and pass their own applied/declined list as the prior round.
+1. Dispatch plan-reviewer subagent (see plan-reviewer-prompt.md), filling its Size line from `mature-step.sh plan-size`'s answer for the chunk; a delegated writer is given its `ceiling=` the same way. The reviewer's seat is `mature-step.sh seat plan-review`'s answer for that round (`plan-reviewer-prompt.md`); planner-tier never lowers a review seat. Its delivery-tier verdict remains an independent post-decomposition judgment. It also returns a Predicted Surface; in a mature lane `mature-step.sh surface` unions the chunks' closing surfaces for the `ready-to-implement` comment beside the delivery tier.
+2. Dispatch a **fresh plan-writer** in revision mode (plan path + findings + round — the Revision round block in plan-writer-prompt.md), then a **fresh reviewer** carrying the writer's Findings block as prior round; repeat as step 3 answers. Never re-enter the previous writer or reviewer (`execution-model.md` § 1, one-shot). Interactive sessions, which draft in the main loop, apply the fixes in the main loop and pass their own applied/declined list as the prior round.
+3. **Stop rule.** `"${CLAUDE_PLUGIN_ROOT}/scripts/review-loop.sh" plan-review`, one sequence per chunk, answers each next step. An Issue is one of the classes in plan-reviewer-prompt.md § Blocking or advisory; everything else is a Recommendation, applied by the same revision when the round has Issues and otherwise recorded on the `ready-to-implement` comment for the implementer — never applied after approval, never re-reviewed. On `escalate` the gate closes `escalated`, never approved: post the `gate-ledger:` line at `outcome=escalated` with the completed `review-executor:` records, take `mature-step.sh transition plan-escalated`'s writes (it withholds `ready-to-implement`), and put the fixed question to the human — is the approved contract under-specified, is the ticket too large, or is the plan over-prescribed? — never whether to run more rounds (`lanes/mature-playbook.md` § Process; an operator may still direct more rounds afterwards, recorded per `review` § Gate Ledger).
 
 ## Execution Handoff
 

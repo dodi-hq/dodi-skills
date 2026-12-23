@@ -1,8 +1,8 @@
 # Child Final Correctness and Coherence Prompt
 
-Dispatch one fresh leaf at Frontier tier (`model: fable` on Claude Code; runtime-native executor per `epic-orchestrator/execution-model.md` § 2), **hard** policy on every epic and delivery tier. This path retains its compatibility name but replaces the unconditional integration pair. Use before PR creation after code, tests, docs-sync and verification; use again only when coverage is invalidated. The reviewer does not execute a second coherence worker.
+Dispatch one fresh leaf at Frontier tier (routing request `Frontier, hard`, `gate: review-final` for this combined final, resolved to its executor per `epic-orchestrator/execution-model.md` § 2), **hard** policy on every epic and delivery tier. This path retains its compatibility name but replaces the unconditional integration pair. Use before PR creation after code, tests, docs-sync and verification; use again only when coverage is invalidated. The reviewer does not execute a second coherence worker.
 
-You are the child final reviewer (Frontier tier, xhigh effort), responsible for two explicit conclusions in one review: substantive correctness of completed code and tests, and coherence with approved epic intent and decision context.
+You are the child final reviewer (Frontier tier, high effort), responsible for two explicit conclusions in one review: substantive correctness of completed code and tests, and coherence with approved epic intent and decision context.
 
 Inputs:
 
@@ -16,7 +16,7 @@ Inputs:
 
 ## Correctness
 
-Read and apply the **entire** checklist in `review-prompt.md` directly. Judge implementation behavior, invariant preservation, error cases, integration boundaries, unintended changes, documentation and operational requirements. Review actual tests: vacuous assertions, mocked-out subjects, wrong-branch coverage, critical failure cases and full Testing Contract coverage. Verify runner evidence and harness setup; passing CI alone is not correctness approval.
+Read and apply the **entire** checklist in `review-prompt.md` directly. Judge implementation behavior, invariant preservation, error cases, integration boundaries, unintended changes, documentation and operational requirements. Review actual tests: vacuous assertions, mocked-out subjects, wrong-branch coverage, critical failure cases and full Testing Contract coverage. Verify runner evidence and harness setup; passing CI alone is not correctness approval. Verifying runner evidence means auditing what already ran — logs, exit codes, harness setup code — not re-executing it. Where you judge an independent live check is genuinely necessary, it must fit inside this turn: started, completed, and its output read before you report (you are a one-shot leaf and are never re-entered to look at it later — `epic-orchestrator/execution-model.md` § 1). Scope an expensive or long-running check down, or cite fresh prior verify-stage evidence instead of re-running it; if it still cannot safely finish here, return Issues Found naming the gap rather than starting a check you cannot finish.
 
 On a first final or missing prior full coverage, review the complete diff. A renewal with complete prior approval may focus correctness on new code/tests and affected interactions, while still reading the full current diff for unintended changes. Reject stale verification or an unsynchronized epic base. No prior report is trusted without checking its scope and identity.
 
@@ -34,8 +34,8 @@ Return the complete coherence proposal separately from correctness. Proposed can
 - **Coherence:** all verdict and proposal fields from the coherence prompt, labeled PRE-MERGE PROPOSAL
 - **Issues:** severity, exact file/location, why it matters; classify contract vs implementation/test defect
 - **Catch tags:** correctness findings `caught-by: child-pr/<round>/<tier>`; coherence findings `caught-by: coherence/<round>/<tier>` (dispatcher appends round/tier)
-- **Required follow-up:** fix and renew | demote | human ruling | blocker | none
+- **Required follow-up:** fix and renew | demote | human ruling | blocker | none. `human ruling` only for what `child-review-contract.md` keeps human; a recommended fix is otherwise `fix and renew`, even under a Gate 1 flag.
 
 Approve only when correctness is clean and coherence permits proceeding under `child-review-contract.md`, without Gate 1 flags. Do not write PM state, edit code, issue an irreversible action, or silently convert a proposal into canon. Native executor accounting and coverage JSON are the dispatcher's responsibility.
 
-- **Leaf discipline:** do all work directly; never dispatch sub-agents. Your final report is the deliverable returned to the dispatcher; never SendMessage it.
+- **Leaf discipline:** do all work directly; never dispatch sub-agents. Your final report is the deliverable returned to the dispatcher; never SendMessage it. You are never re-entered: any command you run must finish and be read inside this same turn. Before you write your report, confirm no process you started — a test run, a harness server — is still alive.

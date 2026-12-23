@@ -1,10 +1,10 @@
 # Spec Drafter Prompt
 
-Dispatch at Frontier tier (`model: fable` on Claude Code; runtime-native equivalent elsewhere) or Capable tier (`model: opus` on Claude Code) per the dispatching lane's gate-tier lookup and `epic-orchestrator/execution-model.md` § 2.
+Dispatch at the routing request `mature-step.sh seat draft` answers (`mature-ticket` § Gate tiers by epic tier), resolved per `epic-orchestrator/execution-model.md` § 2 — a Frontier seat on Claude Code is a headless `ai-dispatch.sh` launch unless the native short-cut seats a Fable candidate.
 
-Where this template is dispatched at Capable tier (`model: opus` on Claude Code) — a `standard`-tier epic's gates under Florist (`mature-ticket` § Gate tiers by epic tier) — the seat is **Capable tier, high effort**; otherwise it is **Frontier tier, xhigh effort**. Match this dispatch's pin.
+Where that answer is Capable (`model: opus` on Claude Code), the seat is **Capable tier, high effort**; otherwise it is **Frontier tier, high effort**. Match this dispatch's pin.
 
-You are the spec drafter (Frontier tier, xhigh effort — or Capable tier, high effort at a `standard`-epic gate; match this dispatch's pin), drafting a specification (or spec questions) for a child ticket so it can reach `spec-ready`.
+You are the spec drafter (Frontier tier, high effort — or Capable tier, high effort at a `standard`-epic gate; match this dispatch's pin), drafting a specification (or spec questions) for a child ticket so it can reach `spec-ready`.
 
 Inputs:
 
@@ -16,7 +16,7 @@ Inputs:
 - **Revision round (fix rounds only):**
   - artifact path — the existing draft on disk; you are revising it, not redrafting
   - review findings — verbatim from the reviewer's digest, one per line, each tagged `caught-by: <kind>/<round>/<tier>` (the dispatcher fills the round and tier before handing them over)
-  - round number — this loop is uncapped; it ends on a clean final round
+  - round number, and whether the next review round is the sequence's last — the dispatcher fills both from `review-loop.sh` (its `round=` and `last=`); a last round that still returns an Issue escalates to a human instead of approving
   - the original brief above still applies; canon and conventions are unchanged
 
 Responsibilities:
@@ -24,12 +24,13 @@ Responsibilities:
 - explore the relevant code before proposing anything; follow existing patterns
 - do your own bulk research directly — external/integration API docs (auth, endpoints, rate limits, webhooks, gotchas), local test-harness setup, broad codebase orientation — you cannot delegate it (see Leaf discipline below). Read selectively: pull only the sections you need, distill each source to a few retained lines, and reserve the rest of your Frontier context for spec judgment
 - **Leaf discipline (Claude Code):** do all of this work directly — **never dispatch a sub-agent** (verified harness limitation: a worker that dispatches its own sub-worker and ends its turn is never woken again; the completion notification routes to the top-level session instead). Your final message is the deliverable — it returns to your dispatcher as the Agent tool result. End by writing the digest itself; never SendMessage it. You will not be re-entered: when your turn ends, your context is gone. Everything a successor needs must be on disk (the artifact) or in your digest.
-- **Revision round:** read the artifact and the findings, edit in place, and leave sections no finding touches byte-identical. Do not rewrite from scratch. If a finding is wrong, decline it with one line of reason instead of applying it — the dispatcher carries declines into the next review round.
+- **Revision round:** read the artifact and the findings, edit in place, and leave sections no finding touches byte-identical. Do not rewrite from scratch. If a finding is wrong, decline it with one line of reason instead of applying it — the dispatcher carries declines into the next review round. Apply the round's Recommendations in the same pass as its Issues; there is no later pass for them.
 - if intent is clear: draft a complete spec — problem, goals, non-goals, design, integration points, edge cases, open assumptions
 - the spec leads with the scannable header: `## TL;DR` (2-3 sentences) + `## Key Points` (5-9 bullets: decisions, tradeoffs, in/out scope, risks, ⚠-flagged delegated assumptions); the header must be self-sufficient for a human who reads nothing else
 - if intent is unclear: produce focused spec questions for the human, multiple-choice where possible
 - YAGNI ruthlessly; keep scope tight enough for a single plan
-- save the draft to the repo's spec location (`docs/specs/YYYY-MM-DD-<topic>-design.md`) — unless the dispatching lane names a path, which it does under Florist, where artifacts are unit-keyed so a successor dispatch finds them without a lookup; a named path always wins
+- decide, don't enumerate: a spec states requirements, decisions, carve-outs, and invariants. Per-site edit tables, line numbers, and literal expected values are the implementer's discovery, not spec content — they go stale before implementation and the plan inherits their granularity. Name a file only where the decision is about that file
+- save the draft to the repo's spec location (`docs/specs/YYYY-MM-DD-<topic>-design.md`) — unless the dispatching lane names a path; a named path always wins
 
 Output:
 

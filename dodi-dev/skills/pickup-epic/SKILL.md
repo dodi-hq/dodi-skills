@@ -6,7 +6,7 @@ model: haiku
 
 # Pickup Epic
 
-Prepare the epic branch and epic worktree. This skill performs branch setup only; it does not assess child tickets, implement code, create PRs, or merge branches.
+Prepare the epic branch and epic worktree. This skill performs branch setup only; it does not assess child tickets, implement code, create PRs, or merge branches bar the base sync.
 
 ## Contract
 
@@ -18,7 +18,7 @@ Prepare the epic branch and epic worktree. This skill performs branch setup only
 
 - epic id
 - repo path
-- optional base branch
+- optional base branch (nested mode: a sub-epic's is its root's epic branch, `epic/<root>` from `epic-tree.sh root-of`; an existing branch and worktree are reused)
 - optional epic branch name
 - optional epic worktree path
 
@@ -26,10 +26,10 @@ Prepare the epic branch and epic worktree. This skill performs branch setup only
 
 - Verify the current repository worktree is clean before changing branches.
 - Discover the base branch from input or origin default branch.
-- Pull the latest base branch before creating or refreshing the epic branch.
+- Pull the latest base branch before creating or refreshing the epic branch. Refresh: `git merge origin/<base>`, never a rebase, pushed via `epic-push.sh`; `git merge-base origin/<base> <epic branch>` must then be its head.
 - Default the epic worktree to a sibling directory of the repo — `../<repo-name>-epic-<epic-id>` — unless an epic worktree path was given as input. Never nest the worktree inside the repo tree itself (e.g. not `<repo>/worktrees/...`): a worktree nested inside the repo shows up as untracked repo content and can get walked by the repo's own tooling.
 - Create or switch to the epic branch and epic worktree.
-- Do not create PRs or merge branches.
+- Do not create PRs or merge other branches.
 
 ## Evidence
 

@@ -29,8 +29,14 @@ if [[ "$target" == */* || -f "$target" ]]; then
     echo "heartbeat appended to $target"
   fi
 else
+  # The ticket names the workspace when the key comes from the keys file
+  # (linear-api.sh, KPR-842): the comment update carries only a uuid.
+  export LINEAR_KEY_FOR="$target"
   source "$(dirname "$0")/linear-api.sh"
-  resp="$(linear_gql 'query($id: String!) { issue(id: $id) { id comments(last: 100) { nodes { id body } } } }' "{\"id\": \"$target\"}")"
+  source "$(dirname "$0")/linear-comments.sh"
+  # Every heartbeat comment, paged: today's past a fixed window would be missed
+  # and duplicated instead of refreshed in place.
+  resp="$(linear_issue_comments "$target" body 'heartbeat ')"
   uuid="$(RESP="$resp" python3 -c 'import json,os; print(json.loads(os.environ["RESP"])["data"]["issue"]["id"])')"
   # Find today's existing heartbeat comment (update-in-place) else create.
   existing="$(RESP="$resp" TODAY="$today" python3 -c '

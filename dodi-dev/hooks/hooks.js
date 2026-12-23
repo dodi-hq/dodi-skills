@@ -1,6 +1,6 @@
 // dodi-dev no-re-entry guard — a Claude Code function-hook module.
 //
-// A dispatched worker is a one-shot leaf (AGENTS.md § Dispatch Discipline;
+// A dispatched worker is a one-shot leaf (DOCTRINE.md § Dispatch Discipline;
 // epic-orchestrator/execution-model.md § 1). This module refuses a SendMessage
 // whose target is a subagent this session spawned, so a dispatcher cannot
 // re-enter a parked worker.
@@ -19,7 +19,7 @@
 //
 // The module makes no calls on `$`: nothing to fail open from, nothing that can
 // throw out of the hook. Loaded only when CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1
-// (or the harness rollout flag) — see AGENTS.md § Deterministic Skeleton.
+// (or the harness rollout flag) — see DOCTRINE.md § Deterministic Skeleton.
 
 const REF_SUFFIX = /^(.*\S)\s*\[[^\]]+\]$/
 // The resolver's agent-id shape: `a`, optional `<scope>-`, then 16 hex digits.
@@ -51,7 +51,7 @@ export function isAgentId(s) {
 const DENY_TAIL =
   " is a subagent this session dispatched. A dispatched worker is a one-shot leaf and is never re-entered. " +
   "Dispatch a fresh Agent with the artifact path and the findings instead " +
-  "(AGENTS.md § Dispatch Discipline; execution-model.md § 1)."
+  "(DOCTRINE.md § Dispatch Discipline; execution-model.md § 1)."
 
 /** @type {import('claude-code').Register} */
 export const register = (on) => {

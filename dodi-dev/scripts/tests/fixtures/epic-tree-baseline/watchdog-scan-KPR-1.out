@@ -1,0 +1,6 @@
+EPIC	KPR-1	2026-10-05T00:00:00.000Z	last_progress=2026-10-01T00:00:00.000Z	epic-signed-off
+CHILD	KPR-2	2026-10-01T00:00:00.000Z	started:started	last_progress=2026-10-02T00:00:00.000Z	ready-to-implement,spec-ready	-
+CHILD	KPR-3	2026-10-01T00:00:00.000Z	started:started	last_progress=-	spec-ready	-
+CHILD	KPR-4	2026-10-01T00:00:00.000Z	started:started	last_progress=-	ready-to-implement,spec-ready	KPR-3
+CHILD	KPR-5	2026-10-01T00:00:00.000Z	completed:Done	last_progress=-	ready-to-implement,spec-ready	-
+exit=0

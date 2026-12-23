@@ -71,9 +71,11 @@ Ticket: `<ticket-id>`
 
 - Spec review: `<clean evidence>`
 - Plan review: `<clean evidence>`
-- Review executors (repeat once per completed round): `review-executor: <gate>/<round> runtime=<claude-code|codex|grok-build> model=<native-dispatch-pin> effort=<native-requested-effort|inherited> source=dispatch`
-- Gate ledger: `gate-ledger: plan-review rounds=<n> findings=<b/a[,b/a...]> outcome=clean final=<tier>@<effort>[ tier-degraded(fable@<effort>→<tier>@<effort>,<policy>)]`
-- Session tier: `session-tier: tier-degraded(fable@<effort>→<tier>@<effort>,operator-choice)` `<only when this session ran under an operator-choice Frontier-policy substitution — AGENTS.md § Frontier Availability Policy>`
+- Review executors (repeat once per completed round): `review-executor: <gate>/<round> runtime=<claude-code|codex|grok-build> pool=<claude|openai|xai> model=<native-dispatch-pin> effort=<native-requested-effort|inherited> source=dispatch`
+- Gate ledger: `gate-ledger: plan-review rounds=<n> findings=<b/a[,b/a...]> outcome=clean final=<tier>@<effort>`
+- Predicted Surface (from the plan reviewer; the union over chunks' final rounds): `<coarse path globs or module directories the implementation will write>` · Shared files: `<none | the lockfiles, package manifests, shared config, schemas, generated files, migration manifests or CI maps it touches>`
+- Advisories carried forward from the clean round: `<recommendation list for the implementer, or none — recorded here, never applied after approval>`
+- Routing substitutions: `<none | one per substituted dispatch or main-loop proceed: run_id, decidedAt where a record exists, requested tier@policy → executor, kind>`
 
 ## Next Action
 

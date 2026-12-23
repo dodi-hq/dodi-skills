@@ -31,21 +31,22 @@ class PlannerRoutingTests(unittest.TestCase):
         }
 
     def run_cli(self, *args, env=None):
-        clean_env = {k: v for k, v in os.environ.items() if not k.startswith("FLORIST_")}
         return subprocess.run([sys.executable, "-B", str(SCRIPT), *args], cwd=self.root,
-                              env={**clean_env, **(env or {})}, text=True, capture_output=True)
+                              env={**os.environ, **(env or {})}, text=True, capture_output=True)
 
     def check(self, record=None, mode="manual", extra=()):
         (self.root / "routing.json").write_text(json.dumps(self.record if record is None else record))
         return self.run_cli("check", "routing.json", self.spec, "--mode", mode, *extra)
 
     def test_each_selected_tier_overrides_epic_default_and_has_explicit_pin(self):
+        # frontier has no fixed native alias: its pin is the routed request's
+        # (execution-model.md § 2; ruling 45's Opus 5.5 at xhigh via ai-dispatch.sh)
         expected = {"standard": ("sonnet", "session-default", "none"),
                     "capable": ("opus", "high", "none"),
-                    "frontier": ("fable", "xhigh", "deferred")}
+                    "frontier": (None, "high", "deferred")}
         for tier, seat in expected.items():
             for epic in ("standard", "capable"):
-                result = self.check({**self.record, "planner_tier": tier}, "autonomous", ("--epic-tier", epic))
+                result = self.check({**self.record, "planner_tier": tier}, "manual", ("--epic-tier", epic))
                 self.assertEqual(result.returncode, 0, result.stderr)
                 output = json.loads(result.stdout)
                 self.assertEqual(tuple(output[k] for k in ("model_alias", "declared_effort", "frontier_policy")), seat)
@@ -81,8 +82,7 @@ class PlannerRoutingTests(unittest.TestCase):
         self.assertEqual(self.run_cli("check", "malformed.json", self.spec, "--mode", "manual").returncode, 2)
 
     def test_explicit_legacy_fallback_retains_prior_policy(self):
-        for mode, epic, tier in (("manual", None, "frontier"), ("autonomous", None, "capable"),
-                                 ("autonomous", "standard", "capable"), ("autonomous", "capable", "frontier")):
+        for mode, epic, tier in (("manual", None, "frontier"),):
             extra = ("--epic-tier", epic) if epic else ()
             result = self.run_cli("legacy", self.spec, "--review-ref", "approval:old", "--mode", mode, *extra)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -101,12 +101,6 @@ class PlannerRoutingTests(unittest.TestCase):
         result = self.check(extra=("--also", "other.json"))
         self.assertEqual(result.returncode, 2)
         self.assertIn("conflicting", result.stderr)
-
-    def test_kernel_capability_is_required_only_in_autonomous_mode(self):
-        self.assertEqual(self.run_cli("require-kernel").returncode, 0)
-        self.assertEqual(self.run_cli("require-kernel", env={"FLORIST_UNIT": "TEST"}).returncode, 2)
-        self.assertEqual(self.run_cli("require-kernel", env={"FLORIST_UNIT": "TEST", "FLORIST_PLANNER_ROUTING_CONTRACT": "old"}).returncode, 2)
-        self.assertEqual(self.run_cli("require-kernel", env={"FLORIST_UNIT": "TEST", "FLORIST_PLANNER_ROUTING_CONTRACT": "spec-review-planner-v1"}).returncode, 0)
 
 
 if __name__ == "__main__":

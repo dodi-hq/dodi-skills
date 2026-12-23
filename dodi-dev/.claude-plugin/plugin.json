@@ -1,10 +1,11 @@
 {
   "name": "dodi-dev",
   "description": "Dev workflow, local epic orchestration, and PR lifecycle skills",
-  "version": "0.23.1",
+  "version": "0.41.0",
+  "license": "MIT",
   "author": {
-    "name": "Dodi HQ",
-    "email": "may@dodihome.com"
+    "name": "DodiHome",
+    "email": "info@dodihome.com"
   },
   "hooks": "./hooks/function-hooks.json"
 }

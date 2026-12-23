@@ -1,17 +1,18 @@
 {
   "name": "dodi-dev",
-  "version": "0.23.1",
-  "description": "Dodi developer workflow, local epic orchestration, and PR lifecycle skills",
+  "version": "0.41.0",
+  "license": "MIT",
+  "description": "Developer workflow, local epic orchestration, and PR lifecycle skills",
   "author": {
-    "name": "Dodi HQ",
-    "email": "may@dodihome.com"
+    "name": "DodiHome",
+    "email": "info@dodihome.com"
   },
   "repository": "https://github.com/dodi-hq/dodi-skills",
   "skills": "./skills/",
   "interface": {
     "displayName": "Dodi Dev",
     "shortDescription": "Developer workflow, epic orchestration, and PR lifecycle skills",
-    "developerName": "Dodi HQ",
+    "developerName": "DodiHome",
     "category": "Productivity",
     "capabilities": ["Write", "Review"]
   }
