@@ -33,10 +33,13 @@ echo "Finding text."; echo "VERDICT: $word"
 """
 GH = """#!/usr/bin/env bash
 echo "gh $*" >>"$FAKE/calls"
-case "$1 $2" in
-  "pr list") case "$*" in *headRefOid*) cat "$FAKE/pr" 2>/dev/null || echo '[]';; *) echo "";; esac;;
-  "pr create") echo https://github.test/pr/1;;
-  "pr view") cat "$FAKE/checks";;
+case "$2" in
+  *pulls\\?*state=open*) echo '[]';;
+  *pulls\\?*) cat "$FAKE/pr" 2>/dev/null || echo '[]';;
+  */pulls) echo '{"html_url": "https://github.test/pr/1"}';;
+  */pulls/1) cat "$FAKE/view" 2>/dev/null || echo '{}';;
+  */check-runs*) cat "$FAKE/checks";;
+  */status*) cat "$FAKE/statuses" 2>/dev/null || echo '{"statuses": []}';;
   *) exit 9;;
 esac
 """
@@ -431,25 +434,29 @@ class Epic(Base):
         self.do("epic", "pr", "DOD-1", body)
         self.assertNotIn("merge", self.calls())
         head = self.git("ls-remote", "origin", "epic/dod-1").split()[0]
-        pr = {"url": "u", "state": "OPEN", "headRefOid": head}
+        pr = {"number": 1, "html_url": "u", "merged_at": None, "head": {"sha": head}}
         self.write("fake/pr", json.dumps([pr]))
-        for rows, code in (([], 10), ([{"name": "x", "conclusion": "", "state": None}], 10),
-                           ([{"name": "x", "conclusion": "SUCCESS"}, {"context": "y", "state": "PENDING"}], 10),
-                           ([{"name": "x", "conclusion": "FAILURE"}, {"name": "x", "conclusion": "SUCCESS"}], 1),
-                           ([{"name": "x", "conclusion": "SUCCESS"}], 0)):
-            self.write("fake/checks", json.dumps({"statusCheckRollup": rows}))
+        for rows, code in (([], 10), ([{"name": "x", "conclusion": None}], 10),
+                           ([{"name": "x", "conclusion": "success"}, {"name": "y", "conclusion": None}], 10),
+                           ([{"name": "x", "conclusion": "failure"}, {"name": "x", "conclusion": "success"}], 1),
+                           ([{"name": "x", "conclusion": "success"}], 0)):
+            self.write("fake/checks", json.dumps({"total_count": len(rows), "check_runs": rows}))
             self.do("epic", "checks", "DOD-1", code=code, DODI_WAIT_SECONDS="0")
-        self.write("fake/checks", json.dumps({"statusCheckRollup": [], "mergeable": "CONFLICTING"}))
+        self.write("fake/statuses", json.dumps({"statuses": [{"context": "old", "state": "failure"}]}))
+        self.do("epic", "checks", "DOD-1", code=1)
+        os.remove(self.path("fake/statuses"))
+        self.write("fake/view", json.dumps({"mergeable_state": "dirty"}))
         self.assertIn("conflicts", self.do("epic", "checks", "DOD-1", code=1))
-        self.write("fake/checks", json.dumps({"statusCheckRollup": []}))
+        os.remove(self.path("fake/view"))
+        self.write("fake/checks", json.dumps({"total_count": 0, "check_runs": []}))
         self.write("home/no-checks/" + head, str(time.time() - 400))
         self.assertIn("no checks", self.do("epic", "checks", "DOD-1", code=1))
         os.remove(self.path("home/no-checks", head))
-        self.write("fake/checks", json.dumps({"statusCheckRollup": [{"name": "x", "conclusion": "SUCCESS"}]}))
-        self.write("fake/pr", json.dumps([dict(pr, headRefOid="older")]))
+        self.write("fake/checks", json.dumps({"total_count": 1, "check_runs": [{"name": "x", "conclusion": "success"}]}))
+        self.write("fake/pr", json.dumps([dict(pr, head={"sha": "older"})]))
         self.do("epic", "checks", "DOD-1", code=10, DODI_WAIT_SECONDS="0")
         self.do("epic", "close", "DOD-1", code=1)
-        self.write("fake/pr", json.dumps([dict(pr, state="MERGED")]))
+        self.write("fake/pr", json.dumps([dict(pr, merged_at="2026-01-01")]))
         for args in (("start", "DOD-1"), ("sync", "DOD-1"), ("pr", "DOD-1", body)):  # a new driver starts from the top
             self.assertIn("already merged", self.do("epic", *args, code=1))
         self.do("epic", "close", "DOD-1")

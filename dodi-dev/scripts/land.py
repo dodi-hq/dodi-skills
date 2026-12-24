@@ -7,6 +7,7 @@ Needs every code review and a CI pass on this exact commit.
 Exit: 0 landed; 1 refused (the reason is printed); 4 a conflict is waiting in the worktree: resolve it, finish
 the rebase or merge, then run ci.py, review.py and land.py again; 5 brought up to date: run ci.py, then land.py.
 """
+import json
 import os
 import subprocess
 import sys
@@ -19,17 +20,25 @@ from common import (Lock, Stop, default_branch, dirty, fetch, git, holds, home, 
                     write_json)
 
 
-def gh(*args, cwd):
-    p = subprocess.run(["gh", *args], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+def gh(path, *args, cwd):
+    """One GitHub REST call. Cloud sessions refuse `gh pr`, which uses GraphQL."""
+    p = subprocess.run(["gh", "api", "repos/{owner}/{repo}/" + path, *args], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True)
     if p.returncode:
-        raise Stop("gh %s failed: %s" % (" ".join(args[:2]), p.stderr.strip()[-500:]), 2)
-    return p.stdout.strip()
+        raise Stop("GitHub refused %s: %s" % (path.split("?")[0], (p.stderr.strip() or p.stdout.strip())[-500:]), 2)
+    return json.loads(p.stdout)
+
+
+def latest_pr(cwd, branch, base, state="all"):
+    """The branch's newest pull request to base, or None."""
+    found = gh("pulls?head={owner}:%s&base=%s&state=%s&per_page=1" % (branch, base, state), cwd=cwd)
+    return found[0] if found else None
 
 
 def open_pr(cwd, branch, base, title, body):
     """The branch's open pull request, created when there is none."""
-    url = gh("pr", "list", "--head", branch, "--base", base, "--state", "open", "--json", "url", "--jq", ".[0].url // \"\"", cwd=cwd)
-    return url or gh("pr", "create", "--head", branch, "--base", base, "--title", title, "--body", body, cwd=cwd).splitlines()[-1]
+    pr = latest_pr(cwd, branch, base, "open") or gh(
+        "pulls", "-f", "head=" + branch, "-f", "base=" + base, "-f", "title=" + title, "-f", "body=" + body, cwd=cwd)
+    return pr["html_url"]
 
 
 def bring_up_to_date(cwd, repo, target, tip):

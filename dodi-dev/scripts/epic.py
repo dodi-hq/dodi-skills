@@ -9,7 +9,6 @@
 
 Run it anywhere in the repository. It never merges the pull request: only the person does.
 """
-import json
 import os
 import sys
 import time
@@ -18,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import track  # noqa: E402
 from common import (Lock, Stop, default_branch, fetch, git, is_ancestor, lane_worktree, main, main_checkout, patience,  # noqa: E402
                     home, read_json, ticket_id, write_json)
-from land import gh, open_pr  # noqa: E402
+from land import gh, latest_pr, open_pr  # noqa: E402
 
 
 def sync(repo, epic, branch, base):
@@ -45,12 +44,6 @@ def sync(repo, epic, branch, base):
     return 0
 
 
-def latest_pr(repo, branch, base):
-    found = json.loads(gh("pr", "list", "--head", branch, "--base", base, "--state", "all", "--limit", "1",
-                          "--json", "url,state,headRefOid", cwd=repo))
-    return found[0] if found else None
-
-
 def pull_request(repo, branch, base):
     found = latest_pr(repo, branch, base)
     if not found:
@@ -63,8 +56,8 @@ def unmerged(repo, epic, branch, base):
     left = [c["identifier"] for c in track.children(epic) if track.stage_of(c) not in ("merged", "canceled")]
     if not left:
         found = latest_pr(repo, branch, base)
-        if found and found["state"] == "MERGED":
-            raise Stop("the person already merged %s; run epic.py close %s" % (found["url"], epic))
+        if found and found["merged_at"]:
+            raise Stop("the person already merged %s; run epic.py close %s" % (found["html_url"], epic))
     return left
 
 
@@ -76,29 +69,37 @@ def none_yet(head):
     return (time.time() - first) / 60
 
 
+def results(repo, sha):
+    """(name, result) of every check on a commit; one name can report twice."""
+    rows, page = [], 1
+    while True:
+        got = gh("commits/%s/check-runs?per_page=100&page=%d" % (sha, page), cwd=repo)
+        rows += [(r["name"], (r["conclusion"] or "pending").upper()) for r in got["check_runs"]]
+        if len(rows) >= got["total_count"] or not got["check_runs"]:
+            break
+        page += 1
+    return rows + [(r["context"], r["state"].upper()) for r in gh("commits/%s/status?per_page=100" % sha, cwd=repo)["statuses"]]
+
+
 def checks(repo, branch, base):
     end = time.time() + patience()
     while True:
-        pr = pull_request(repo, branch, base)
-        head, view = fetch(repo, branch), json.loads(gh("pr", "view", pr["url"], "--json", "statusCheckRollup,mergeable", cwd=repo))
-        if view.get("mergeable") == "CONFLICTING":
-            print("%s conflicts with %s; run epic.py sync" % (pr["url"], base))
+        pr, head = pull_request(repo, branch, base), fetch(repo, branch)
+        if gh("pulls/%d" % pr["number"], cwd=repo).get("mergeable_state") == "dirty":
+            print("%s conflicts with %s; run epic.py sync" % (pr["html_url"], base))
             return 1
-        rows = view["statusCheckRollup"]
-        if pr["headRefOid"] != head:
-            rows = []  # GitHub has not caught up with the last push, so these are an older commit's results
-        state = [(" / ".join(filter(None, (r.get("workflowName"), r.get("name") or r.get("context")))),
-                  (r.get("conclusion") or r.get("state") or "PENDING").upper()) for r in rows]  # one name can report twice
+        # Until GitHub catches up with the last push, the pull request shows an older commit's results.
+        state = results(repo, head) if pr["head"]["sha"] == head else []
         bad = sorted({n for n, s in state if s in ("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE")})
         good = [n for n, s in state if s in ("SUCCESS", "NEUTRAL", "SKIPPED")]
         if bad:
-            print("failing on %s: %s" % (pr["url"], ", ".join(bad)))
+            print("failing on %s: %s" % (pr["html_url"], ", ".join(bad)))
             return 1
         if state and len(good) == len(state):
-            print("green: %s" % pr["url"])
+            print("green: %s" % pr["html_url"])
             return 0
         if not state and none_yet(head) > 5:
-            print("GitHub has started no checks for %s in 5 minutes; find out why, or ask the person if this repository has none" % pr["url"])
+            print("GitHub has started no checks for %s in 5 minutes; find out why, or ask the person if this repository has none" % pr["html_url"])
             return 1
         if time.time() >= end:
             print("%d of %d checks finished; run the same command again" % (len(good), len(state)))
@@ -141,10 +142,10 @@ def run(argv):
         print(url)
         return 0
     pr = pull_request(repo, branch, base)
-    if pr["state"] != "MERGED":
-        raise Stop("%s is %s; only the person merges it" % (pr["url"], pr["state"]))
+    if not pr["merged_at"]:
+        raise Stop("%s is not merged; only the person merges it" % pr["html_url"])
     track.set_stage(epic, "merged")
-    if fetch(repo, branch) == pr["headRefOid"]:  # nothing landed after the merge
+    if fetch(repo, branch) == pr["head"]["sha"]:  # nothing landed after the merge
         git("push", "--quiet", "origin", "--delete", branch, cwd=repo)
     print("%s is done" % epic)
     return 0
