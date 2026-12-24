@@ -36,10 +36,12 @@ KINDS = ("plan", "decision", "question", "ruling", "note")
 STATES = {"maturing": (("In Progress",), "started"), "planned": (("Ready to Implement", "Todo"), "unstarted"),
           "delivering": (("Implementing", "In Progress"), "started"),
           "pr-open": (("PR Open", "In Review"), "started"), "merged": (("Done",), "completed")}
+# Page sizes stay small: Linear refuses a query whose page sizes multiply past its complexity limit.
 CLOSED = ("completed", "canceled", "duplicate")
-ISSUE = """id identifier title url description state { name type } parent { identifier } labels { nodes { id name } }
-  inverseRelations(first: 100) { nodes { type issue { identifier state { type } } } }"""
+ISSUE = """id identifier title url description state { name type } parent { identifier } labels(first: 20) { nodes { id name } }
+  inverseRelations(first: 25) { nodes { type issue { identifier state { type } } } pageInfo { hasNextPage } }"""
 REVIEW = re.compile(r"dodi-review kind=(\S+) verdict=(\S+) subject=(\S+) by=(\S+)")
+DRIVER = re.compile(r"from `(.+?)`, last seen (\S+Z)")
 
 
 # ---- reads --------------------------------------------------------------
@@ -52,7 +54,7 @@ def issue(ident):
 
 
 def children(ident):
-    return pages("""query($id: String!, $after: String) { issue(id: $id) { children(first: 50, after: $after) {
+    return pages("""query($id: String!, $after: String) { issue(id: $id) { children(first: 20, after: $after) {
         nodes { %s } pageInfo { hasNextPage endCursor } } } }""" % ISSUE, {"id": ident}, team_of(ident), "issue", "children")
 
 
@@ -78,9 +80,9 @@ def reviews(notes):
         if c["body"].startswith("# Ruling\n"):
             # The person's answer opens a fresh set of rounds; approvals already given still stand.
             out = [r for r in out if r["verdict"] == "approved"]
-        m = REVIEW.search(c["body"]) if c["body"].startswith("# Review") else None
-        if m:
-            out.append(dict(zip(("kind", "verdict", "subject", "by"), m.groups()), body=c["body"]))
+        found = REVIEW.findall(c["body"]) if c["body"].startswith("# Review") else None
+        if found:  # the last is review.py's own; the reviewer's text above it may quote another
+            out.append(dict(zip(("kind", "verdict", "subject", "by"), found[-1]), body=c["body"]))
     return out
 
 
@@ -116,6 +118,8 @@ def stage_of(item):
 
 
 def blockers(item):
+    if item["inverseRelations"].get("pageInfo", {}).get("hasNextPage"):
+        raise Stop("%s has more than 25 relations, too many to read; remove some" % item["identifier"], 2)
     return [r["issue"] for r in item["inverseRelations"]["nodes"] if r["type"] == "blocks"]
 
 
@@ -133,7 +137,7 @@ def cycles(items):
             v.difference_update(free)
 
 
-def plan(items, epics=False):
+def plan(items, epics=False, driven=None):
     """One line per open ticket: what to do with it now."""
     order = ["needs-human", "deliver", "mature", "resume", "running", "pr-open", "start", "approve", "blocked"]
     rows, inside = [], {i["identifier"] for i in items}
@@ -156,6 +160,8 @@ def plan(items, epics=False):
             action = "resume" if stage != "todo" else "start"
             if APPROVED not in labels(item):
                 action = "approve"
+            elif ident in (driven or {}):
+                action, note = "running", driven[ident]
         elif stage in ("maturing", "delivering"):
             action, note = "resume", "mature" if stage == "maturing" else "deliver"
         else:
@@ -322,8 +328,17 @@ def fix(epic, title, path):
 
 
 def project_issues(project, team):
-    return pages("""query($id: String!, $after: String) { project(id: $id) { issues(first: 50, after: $after) {
+    return pages("""query($id: String!, $after: String) { project(id: $id) { issues(first: 20, after: $after) {
         nodes { %s } pageInfo { hasNextPage endCursor } } } }""" % ISSUE, {"id": project}, team, "project", "issues")
+
+
+def driver(notes):
+    """(host, minutes since it was last seen) of an epic's driver, or (None, 0)."""
+    m = next((m for m in map(DRIVER.search, (c["body"] for c in reversed(notes) if c["body"].startswith("# Driver\n"))) if m), None)
+    if not m:
+        return None, 0
+    seen = datetime.datetime.strptime(m.group(2), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+    return m.group(1), (datetime.datetime.now(datetime.timezone.utc) - seen).total_seconds() / 60
 
 
 def claim(epic, take_over=False):
@@ -336,11 +351,9 @@ def claim(epic, take_over=False):
     old = [c for c in comments(epic) if c["body"].startswith("# Driver\n")]
     if not old:
         return comment(epic, body)
-    m = re.search(r"from `(.+?)`, last seen (\S+Z)", old[-1]["body"])
-    if m and m.group(1) != me and not take_over:
-        seen = datetime.datetime.strptime(m.group(2), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
-        if now - seen < datetime.timedelta(hours=1):
-            raise Stop("%s is being driven from %s (last seen %s)" % (epic, m.group(1), m.group(2)))
+    host, minutes = driver(old)
+    if host and host != me and not take_over and minutes < 60:
+        raise Stop("%s is being driven from %s (last seen %d min ago)" % (epic, host, minutes))
     linear("mutation($id: String!, $input: CommentUpdateInput!) { commentUpdate(id: $id, input: $input) { success } }",
            {"id": old[-1]["id"], "input": {"body": body}}, team_of(epic))
     return None
@@ -359,9 +372,11 @@ def brief(ident):
     plans = records(notes, "plan")
     if plans:
         out.append("## Current plan\n" + plans[-1])
+        last = max(n for n, c in enumerate(notes) if c["body"].startswith("# Plan\n"))
+        out += ["## Note since this plan\n" + n for n in records(notes[last:], "note")]
     open_review = [r for r in reviews(notes) if r["verdict"] != "approved"]
     if open_review:
-        out.append("## Latest review that asked for changes\n" + open_review[-1]["body"])
+        out.append("## Latest review that asked for changes\n" + REVIEW.sub("", open_review[-1]["body"]))
     return "\n\n".join(out)
 
 
@@ -388,7 +403,12 @@ def run(argv):
         slug = args[0].rstrip("/").split("/project/")[-1].split("/")[0]
         slug = slug if re.fullmatch(r"[0-9a-f-]{36}", slug) else slug.split("-")[-1]
         team = os.environ.get("DODI_TEAM", "DOD")
-        print("\n".join(plan([i for i in project_issues(slug, team) if not i["parent"]], epics=True)))
+        items, driven = [i for i in project_issues(slug, team) if not i["parent"]], {}
+        for i in items:
+            host, minutes = driver(comments(i["identifier"])) if stage_of(i) == "maturing" else (None, 0)
+            if host and minutes < 60:
+                driven[i["identifier"]] = "driver on %s seen %d min ago" % (host, minutes)
+        print("\n".join(plan(items, epics=True, driven=driven)))
     elif cmd == "unblocks":
         data = linear("""query($id: String!) { issue(id: $id) { relations(first: 100) { nodes { type relatedIssue {
             identifier title state { type } } } } } }""", {"id": ticket_id(args[0])}, team_of(ticket_id(args[0])))

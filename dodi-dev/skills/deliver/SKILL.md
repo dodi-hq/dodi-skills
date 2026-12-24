@@ -10,7 +10,7 @@ Take one planned ticket to landed code. You work in the ticket's own worktree, o
 Scripts are in `${CLAUDE_PLUGIN_ROOT}/scripts/`. When one exits 10 it is still working: run the same command again.
 
 1. `track.py brief TICKET` gives the plan, the epic's intent and any review to answer. Check `git log` and `git status` too: an earlier lane may have done part of it.
-2. Build it step by step with the plan's tests. Commit each step and push the branch, so another machine could pick it up.
+2. Build it step by step with the plan's tests. Commit each step and push the branch, so another machine could pick it up. After a rebase, push with `--force-with-lease`.
 3. Update the docs the change makes wrong.
 4. Read your own diff once, as a reviewer would.
 5. `review.py TICKET code`. Fix what it asks for, commit, and run it again until it exits 0.

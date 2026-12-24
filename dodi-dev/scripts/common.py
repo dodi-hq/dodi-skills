@@ -3,9 +3,12 @@
 Python 3.9 standard library only (macOS ships 3.9).
 """
 import fcntl
+import glob
+import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -137,11 +140,20 @@ def dirty(cwd):
 
 
 def patch_id(base, head, cwd):
-    """Identity of a change that survives a clean rebase."""
+    """Identity of a change that survives a clean rebase. Every byte of it counts, whitespace too."""
     diff = subprocess.run(["git", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--binary", "--full-index",
-                           "%s...%s" % (base, head)], cwd=cwd, capture_output=True, check=True)
-    out = subprocess.run(["git", "patch-id", "--stable"], input=diff.stdout, cwd=cwd, capture_output=True, check=True)
-    return out.stdout.decode().split()[0] if out.stdout.strip() else "empty"
+                           "--no-renames", "-U3", "%s...%s" % (base, head)], cwd=cwd, capture_output=True, check=True)
+    if not diff.stdout:
+        return "empty"
+    # Blob ids and line numbers move with the base; content lines start with a space, + or -, so none is touched.
+    lines = (b"@@" if n.startswith(b"@@ ") else n for n in diff.stdout.split(b"\n") if not n.startswith(b"index "))
+    return hashlib.sha256(b"\n".join(lines)).hexdigest()[:40]
+
+
+def holds(cwd, branch, pushed):
+    """The local branch has everything in origin's: it contains that commit, or once stood on it and was rebased."""
+    ref = "refs/heads/" + branch
+    return is_ancestor(pushed, ref, cwd) or pushed in git("reflog", "show", "--format=%H", ref, cwd=cwd).splitlines()
 
 
 def lane_worktree(repo, ticket, lane):
@@ -235,7 +247,7 @@ def run_job(folder, argv, cwd, wait):
                 f.write(str(p.pid))
     end = time.time() + wait
     while not os.path.exists(done):
-        if not alive(int(open(started).read())) and not os.path.exists(done):
+        if not job_live(folder) and not os.path.exists(done):
             return 137  # killed before it could record an exit
         if time.time() >= end:
             return None
@@ -243,25 +255,41 @@ def run_job(folder, argv, cwd, wait):
     return int(open(done).read())
 
 
-def alive(pid):
+def job_live(folder):
+    try:
+        with open(os.path.join(folder, "pid")) as f:
+            return alive(int(f.read()), folder)
+    except (FileNotFoundError, ValueError):
+        return False
+
+
+def end_jobs(ident, *kinds):
+    """Stop a ticket's detached jobs, which outlive the lane that started them."""
+    for kind in kinds:
+        for file in glob.glob(home(kind, ident, "*", "pid")):
+            if job_live(os.path.dirname(file)):
+                with open(file) as f:
+                    os.killpg(int(f.read()), signal.SIGTERM)
+
+
+def alive(pid, command):
+    """The process still runs, and is ours: its command line holds `command` (ids are reused after a restart)."""
     try:
         if os.waitpid(pid, os.WNOHANG)[0] == pid:
             return False
     except ChildProcessError:
         pass
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
+    return command in subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
 
 
 def lane_live(ident):
     """The lane running on this machine for a ticket, or None."""
     state = read_json(home("lanes", ident + ".json"))
-    return state["lane"] if state and "ended" not in state and alive(state["pid"]) else None
+    return state["lane"] if state and alive_lane(state) else None
+
+
+def alive_lane(state):
+    return "ended" not in state and alive(state["pid"], "_run " + state["ticket"])
 
 
 def patience():

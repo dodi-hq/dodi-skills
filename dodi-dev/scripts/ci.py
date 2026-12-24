@@ -52,8 +52,11 @@ def run(argv):
         raise Stop("commit your changes first; CI must test what lands")
     head = git("rev-parse", "HEAD", cwd=cwd)
     command = " ".join(argv[1:]) if len(argv) == 2 else shlex.join(argv[1:])
+    selector = (read_json(os.path.join(cwd, ".dodi-dev.json")) or {}).get("ci")
+    if command and selector:
+        raise Stop("this repository names its own CI selector; run ci.py with no command")
     if not command:
-        command = (read_json(os.path.join(cwd, ".dodi-dev.json")) or {}).get("ci")
+        command = selector
         if not command:
             raise Stop("this repository names no CI selector; pass the commands for the areas you touched: ci.py -- COMMAND", 2)
     branch, _ = review.base_of(track.issue(ticket), main_checkout(cwd))

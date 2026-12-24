@@ -135,9 +135,12 @@ def run(argv):
         if o.get("model"):
             found = [{"cli": o["cli"], "model": o["model"]}]
         else:
-            found = candidates(settings()["complexity"][level][what], cli=o["cli"])
+            order = ["Standard", "Capable", "Frontier"]
+            at = order.index(settings()["complexity"][level][what])
+            # The person named this vendor: take its model at this tier, else the nearest one, higher first.
+            found = next(filter(None, (candidates(t, cli=o["cli"]) for t in order[at:] + order[:at][::-1])), None)
         if not found:
-            raise Stop("the routing table has no %s model for this tier; name one with --model" % o["cli"], 2)
+            raise Stop("the routing table has no %s model; name one with --model" % o["cli"], 2)
         if not binary(o["cli"]):
             raise Stop("%s is not installed here" % o["cli"], 127)
         prompt = sys.stdin.read()

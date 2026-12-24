@@ -17,6 +17,8 @@ You are the program manager, one level above the epic drivers. Stay thin: never 
 4. When the person has merged an epic's pull request, run `epic.py close EPIC`, then go back to 1. Epics that waited on it can now start.
 5. When nothing can move without the person, say exactly what you need from them and end the turn.
 
+A `running` epic already has a driver, so never start a second. If its driver was last seen over 30 minutes ago, check that its session still exists.
+
 An epic that depends on an unmerged one waits for the merge. Independent epics keep going.
 
 ## Reporting

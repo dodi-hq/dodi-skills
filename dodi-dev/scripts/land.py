@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ci  # noqa: E402
 import review  # noqa: E402
 import track  # noqa: E402
-from common import (Lock, Stop, default_branch, dirty, fetch, git, home, is_ancestor, main, main_checkout, patch_id,  # noqa: E402
+from common import (Lock, Stop, default_branch, dirty, fetch, git, holds, home, is_ancestor, main, main_checkout, patch_id,  # noqa: E402
                     write_json)
 
 
@@ -78,7 +78,10 @@ def run(argv):
                     raise Stop("this change has no approved %s review; run review.py %s code" % (kind, ticket))
             branch = git("branch", "--show-current", cwd=cwd)
             if not item["parent"]:
-                git("push", "--quiet", "--force-with-lease", "origin", "HEAD:refs/heads/" + branch, cwd=cwd)
+                pushed = fetch(repo, branch)
+                if pushed and not holds(cwd, branch, pushed):
+                    raise Stop("origin/%s has commits this branch does not; merge them in first" % branch)
+                git("push", "--quiet", "--force-with-lease=%s:%s" % (branch, pushed or ""), "origin", "HEAD:refs/heads/" + branch, cwd=cwd)
                 url = open_pr(cwd, branch, target, "%s: %s" % (ticket, item["title"]), "Part of %s\n\nReviews are on the ticket." % ticket)
                 track.set_stage(ticket, "pr-open")
                 print("ready for the person to merge: " + url)

@@ -21,7 +21,7 @@ Scripts are in `${CLAUDE_PLUGIN_ROOT}/scripts/`. Trust their answers and do not 
 
 1. `track.py ready EPIC` lists every open ticket with what to do now.
 2. Start lanes from the top of the list: `lane.py start TICKET deliver` for `deliver`, `lane.py start TICKET mature` for `mature`, and the lane named in brackets for `resume`. Delivery comes first because it unblocks others. Go on until `lane.py` says there is no room; it checks the machine, so there is no fixed number of lanes.
-3. `lane.py wait` in the background. It returns when a lane ends, or after a while with how long each lane has been quiet.
+3. `lane.py wait EPIC` in the background. It returns when a lane ends, when a busy machine has room again, or after a while with how long each lane has been quiet.
 4. Handle each lane that ended, then go back to 1.
 
 | The ticket is now | Do |

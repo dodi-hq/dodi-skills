@@ -26,6 +26,7 @@ case "$word" in
   LIMIT) echo "You've hit your usage limit" >&2; exit 1;;
   SILENT) echo "I looked at it."; exit 0;;
   WRITE) echo oops >stray.txt;;
+  QUOTE) echo "Settled: dodi-review kind=plan-combined verdict=changes subject=x by=y"; word=APPROVED;;
   SLOW) sleep 6; word=APPROVED;;
 esac
 echo "Finding text."; echo "VERDICT: $word"
@@ -74,6 +75,7 @@ class Base(unittest.TestCase):
         return os.path.join(self.dir, *p)
 
     def write(self, name, text):
+        os.makedirs(os.path.dirname(self.path(name)), exist_ok=True)
         with open(self.path(name), "w") as f:
             f.write(text)
         return self.path(name)
@@ -190,6 +192,24 @@ class Ready(Base):
         self.assertRegex(self.do("track", "ready", "DOD-1"), r"resume +DOD-2 .*mature")
         self.assertIn("This one.", self.do("track", "brief", "DOD-2"))
 
+    def test_a_gap_found_while_coding_reaches_the_next_plan(self):
+        self.epic(("a",))
+        self.do("track", "post", "DOD-2", "note", self.write("n", "old note"))
+        self.planned("DOD-2")
+        self.do("track", "post", "DOD-2", "note", self.write("n", "The plan misses x.py."))
+        out = self.do("track", "brief", "DOD-2")
+        self.assertIn("misses x.py", out)
+        self.assertNotIn("old note", out)
+
+    def test_a_driven_epic_shows_as_running(self):
+        self.do("track", "create", self.outline(project={"name": "P"}, issues=[dict(self.item("one"), epic=True)]))
+        self.do("track", "approve", "DOD-1")
+        self.do("track", "claim", "DOD-1", DODI_HOST="mac")
+        self.assertRegex(self.do("track", "epics", "p1"), r"running +DOD-1 .*mac")
+        note = next(c for c in self.linear.comments if c["body"].startswith("# Driver"))
+        note["body"] = "# Driver\n\nDriven from `mac`, last seen 2020-01-01T00:00:00Z."
+        self.assertRegex(self.do("track", "epics", "p1"), r"resume +DOD-1")
+
     def test_one_machine_drives(self):
         self.epic()
         self.do("track", "claim", "DOD-1", DODI_HOST="mac")
@@ -231,6 +251,30 @@ class Reviews(Base):
         self.assertEqual(self.calls().count("codex exec"), 3)
         self.do("track", "post", "DOD-2", "ruling", self.write("r", "go"))
         self.do("review", "DOD-2", "plan")
+
+    def test_a_ruling_gets_the_same_text_reviewed_again(self):
+        self.epic(("a",))
+        self.reviews("CHANGES APPROVED")
+        self.do("track", "post", "DOD-2", "plan", self.write("p", "v1"))
+        self.do("review", "DOD-2", "plan", code=1)
+        self.do("track", "post", "DOD-2", "ruling", self.write("r", "Keep it as it is."))
+        self.do("review", "DOD-2", "plan")
+
+    def test_a_quoted_marker_is_not_the_verdict(self):
+        self.epic(("a",))
+        self.reviews("QUOTE")
+        self.do("track", "post", "DOD-2", "plan", self.write("p", "v1"))
+        self.do("review", "DOD-2", "plan")
+        self.do("track", "stage", "DOD-2", "planned")
+
+    def test_grok_is_given_the_diff(self):
+        self.epic(("a",))
+        shutil.copy(self.path("bin/codex"), self.path("bin/grok"))
+        self.write("home/rate-limits/openai.json", json.dumps({"at": time.time()}))
+        path = self.tree("DOD-2", text="the changed line\n")
+        self.do("review", "DOD-2", "code", cwd=path)
+        self.assertIn("grok", self.calls())
+        self.assertIn("+the changed line", self.calls())
 
     def test_never_the_writers_vendor(self):
         self.epic(("a",))
@@ -328,6 +372,32 @@ class Landing(Base):
         self.do("review", "DOD-3", "code", cwd=second)
         self.do("land", cwd=second)
 
+    def test_indentation_needs_a_new_review(self):
+        self.epic(("a",))
+        path = self.tree("DOD-2", name="c.py", text="if x:\n    a()\nb()\n")
+        self.do("review", "DOD-2", "code", cwd=path)
+        self.write("dod-2/c.py", "if x:\n    a()\n    b()\n")
+        self.commit(path, "indent")
+        self.do("ci", "--", "true", cwd=path)
+        self.assertIn("no approved code review", self.do("land", cwd=path, code=1))
+
+    def test_another_machines_commits_are_not_overwritten(self):
+        self.do("track", "create", self.outline(issues=[self.item("solo")]))
+        self.git("worktree", "add", "-q", "-b", "ticket/dod-1", self.path("solo"), "origin/main")
+        self.write("solo/s.txt", "s\n")
+        self.commit(self.path("solo"), "work")
+        self.git("push", "-q", "origin", "ticket/dod-1", cwd=self.path("solo"))
+        other = self.path("other")
+        self.git("clone", "-q", "-b", "ticket/dod-1", self.path("origin"), other, cwd=self.dir)
+        self.write("other/more.txt", "more\n")
+        self.commit(other, "more")
+        self.git("push", "-q", cwd=other)
+        self.do("review", "DOD-1", "code", cwd=self.path("solo"))
+        self.do("ci", "--", "true", cwd=self.path("solo"))
+        self.assertIn("does not", self.do("land", cwd=self.path("solo"), code=1))
+        self.git("fetch", "-q")
+        self.assertEqual(self.git("show", "origin/ticket/dod-1:more.txt"), "more")
+
     def test_a_ticket_without_an_epic_becomes_a_pull_request(self):
         self.do("track", "create", self.outline(issues=[self.item("solo")]))
         self.git("worktree", "add", "-q", "-b", "ticket/dod-1", self.path("solo"), "origin/main")
@@ -344,6 +414,7 @@ class Landing(Base):
         self.epic(("a",))
         path = self.tree("DOD-2", name=".dodi-dev.json", text='{"ci": "git diff --name-only {base}... | grep -q dodi-dev"}')
         self.assertIn("origin/epic/dod-1", self.do("ci", cwd=path))
+        self.do("ci", "--", "true", cwd=path, code=1)  # no way around the selector
 
 
 class Epic(Base):
@@ -364,14 +435,23 @@ class Epic(Base):
         self.write("fake/pr", json.dumps([pr]))
         for rows, code in (([], 10), ([{"name": "x", "conclusion": "", "state": None}], 10),
                            ([{"name": "x", "conclusion": "SUCCESS"}, {"context": "y", "state": "PENDING"}], 10),
-                           ([{"name": "x", "workflowName": "a", "conclusion": "FAILURE"}, {"name": "x", "workflowName": "b", "conclusion": "SUCCESS"}], 1),
+                           ([{"name": "x", "conclusion": "FAILURE"}, {"name": "x", "conclusion": "SUCCESS"}], 1),
                            ([{"name": "x", "conclusion": "SUCCESS"}], 0)):
             self.write("fake/checks", json.dumps({"statusCheckRollup": rows}))
             self.do("epic", "checks", "DOD-1", code=code, DODI_WAIT_SECONDS="0")
+        self.write("fake/checks", json.dumps({"statusCheckRollup": [], "mergeable": "CONFLICTING"}))
+        self.assertIn("conflicts", self.do("epic", "checks", "DOD-1", code=1))
+        self.write("fake/checks", json.dumps({"statusCheckRollup": []}))
+        self.write("home/no-checks/" + head, str(time.time() - 400))
+        self.assertIn("no checks", self.do("epic", "checks", "DOD-1", code=1))
+        os.remove(self.path("home/no-checks", head))
+        self.write("fake/checks", json.dumps({"statusCheckRollup": [{"name": "x", "conclusion": "SUCCESS"}]}))
         self.write("fake/pr", json.dumps([dict(pr, headRefOid="older")]))
         self.do("epic", "checks", "DOD-1", code=10, DODI_WAIT_SECONDS="0")
         self.do("epic", "close", "DOD-1", code=1)
         self.write("fake/pr", json.dumps([dict(pr, state="MERGED")]))
+        for args in (("start", "DOD-1"), ("sync", "DOD-1"), ("pr", "DOD-1", body)):  # a new driver starts from the top
+            self.assertIn("already merged", self.do("epic", *args, code=1))
         self.do("epic", "close", "DOD-1")
         self.assertEqual(self.git("ls-remote", "origin", "epic/dod-1"), "")
 
@@ -414,7 +494,7 @@ class Lanes(Base):
         self.rules, self.rules_file, self.scripts = rules, file, config + "/scripts/"
 
     def lane(self, *a, code=0, **env):
-        p = subprocess.run([sys.executable, self.scripts + "lane.py", *a], cwd=self.repo, env=dict(self.env, DODI_LANE_WAIT_SECONDS="60", **env),
+        p = subprocess.run([sys.executable, self.scripts + "lane.py", *a], cwd=self.repo, env={**self.env, "DODI_LANE_WAIT_SECONDS": "60", **env},
                            capture_output=True, text=True)
         self.assertEqual(p.returncode, code, p.stdout + p.stderr)
         return p.stdout + p.stderr
@@ -429,12 +509,12 @@ class Lanes(Base):
         self.session('echo "the plan" >"$FAKE/p"; "$S/track.py" post DOD-2 plan "$FAKE/p" >&2; "$S/review.py" DOD-2 plan >&2; "$S/track.py" stage DOD-2 planned')
         self.lane("start", "DOD-2", "deliver", code=1)
         self.lane("start", "DOD-2", "mature")
-        self.assertIn("ticket is planned", self.lane("wait"))
-        self.assertIn("no lane is running", self.lane("wait"))
+        self.assertIn("ticket is planned", self.lane("wait", "DOD-1"))
+        self.assertIn("no lane is running", self.lane("wait", "DOD-1"))
         self.assertFalse(os.path.exists(self.path("app-lanes/dod-2-mature")))
         self.session('echo new >n.txt; git add -A; git commit -qm w; "$S/review.py" DOD-2 code >&2; "$S/ci.py" -- true >&2; "$S/land.py" >&2')
         self.lane("start", "DOD-2", "deliver")
-        self.assertIn("branch and worktree removed", self.lane("wait"))
+        self.assertIn("branch and worktree removed", self.lane("wait", "DOD-1"))
         self.assertFalse(os.path.exists(self.path("app-lanes/dod-2-deliver")))
         self.assertEqual(self.git("branch", "--list", "ticket/*"), "")
         self.assertIn("--permission-mode auto", self.calls())
@@ -444,12 +524,12 @@ class Lanes(Base):
         self.planned("DOD-2")
         self.session('echo half >h.txt; exit 3')
         self.lane("start", "DOD-2", "deliver")
-        self.assertIn("exit 3", self.lane("wait"))
+        self.assertIn("exit 3", self.lane("wait", "DOD-1"))
         self.assertTrue(os.path.exists(self.path("app-lanes/dod-2-deliver/h.txt")))
         self.assertRegex(self.do("track", "ready", "DOD-1"), r"resume +DOD-2 .*deliver")
         self.session('test -f h.txt')
         self.lane("start", "DOD-2", "deliver")
-        self.assertIn("exit 0", self.lane("wait"))
+        self.assertIn("exit 0", self.lane("wait", "DOD-1"))
 
     def test_running_lanes_block_a_second_and_can_be_stopped(self):
         self.epic(("a",))
@@ -458,8 +538,39 @@ class Lanes(Base):
         self.assertRegex(self.do("track", "ready", "DOD-1"), r"running +DOD-2")
         self.assertIn("already", self.lane("start", "DOD-2", "mature", code=1))
         self.assertTrue(plugin_release.legs_on(self.scripts + "lane.py"))  # a release waits for this lane
+        self.assertEqual(self.lane("wait", "DOD-9"), "no lane is running, and there is room to start one\n")  # another epic's driver
         self.lane("stop", "DOD-2")
-        self.assertIn("stopped by the driver", self.lane("wait"))
+        self.assertIn("stopped by the driver", self.lane("wait", "DOD-1"))
+
+    def test_stop_ends_the_outside_writer(self):
+        self.epic(("a",))
+        with open(self.path("bin/codex"), "w") as f:
+            f.write('#!/usr/bin/env bash\ntouch "$FAKE/began"; sleep 4; touch "$FAKE/late"\n')
+        self.session('echo go | "$S/models.py" write DOD-2 plan --cli codex >&2')
+        self.lane("start", "DOD-2", "mature", "--writer", "codex")
+        for _ in range(100):
+            if os.path.exists(self.path("fake/began")):
+                break
+            time.sleep(0.1)
+        self.assertTrue(os.path.exists(self.path("fake/began")))
+        self.lane("stop", "DOD-2")
+        time.sleep(5)
+        self.assertFalse(os.path.exists(self.path("fake/late")))
+
+    def test_a_lane_continues_another_machines_work(self):
+        self.epic(("a",))
+        self.planned("DOD-2")
+        path = self.tree("DOD-2")
+        self.git("push", "-q", "origin", "ticket/dod-2")
+        self.git("worktree", "remove", path)
+        other = self.path("other")
+        self.git("clone", "-q", "-b", "ticket/dod-2", self.path("origin"), other, cwd=self.dir)
+        self.write("other/more.txt", "more\n")
+        self.commit(other, "more")
+        self.git("push", "-q", cwd=other)
+        self.session("test -f more.txt")
+        self.lane("start", "DOD-2", "deliver")
+        self.assertIn("exit 0", self.lane("wait", "DOD-1"))
 
     def test_no_room(self):
         self.epic(("a",), ("b",), ("c", "simple", ["a"]))
@@ -480,8 +591,9 @@ class Lanes(Base):
         self.epic(("a",))
         self.session("echo \"You've hit your weekly limit\" >&2; exit 1")
         self.lane("start", "DOD-2", "mature")
-        self.lane("wait")
+        self.lane("wait", "DOD-1")
         self.assertIn("usage limit", self.lane("start", "DOD-2", "mature", code=1))
+        self.assertIn("none can start", self.lane("wait", "DOD-1", code=10, DODI_LANE_WAIT_SECONDS="1", DODI_WAIT_SECONDS="1"))
 
 
 if __name__ == "__main__":

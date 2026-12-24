@@ -12,6 +12,7 @@ person; 4 no reviewer from another vendor is available; 10 still running, run th
 """
 import os
 import re
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -62,6 +63,15 @@ def prompt(ticket, kind, lane, subject, branch):
     return "\n\n".join([rules, "# Your review", *task, "Change nothing. Do not start other agents.", track.brief(ticket)])
 
 
+def small_diff(cwd, branch):
+    """The change as text for a reviewer that cannot run git, or None when it is too large or merges a branch."""
+    span = "origin/%s..HEAD" % branch
+    if git("rev-list", "--merges", span, cwd=cwd):
+        return None
+    out = subprocess.run(["git", "diff", "--no-color", "--no-ext-diff", "origin/%s...HEAD" % branch], cwd=cwd, capture_output=True, check=True).stdout
+    return out.decode(errors="replace") if len(out) <= 60000 else None
+
+
 def run(argv):
     args, o = models.options(argv, "same-vendor")
     if len(args) != 2 or args[1] not in ("plan", "code"):
@@ -100,9 +110,16 @@ def run(argv):
         pool = models.candidates(tier, gate, not_vendor=None if o.get("same-vendor") == "yes" else writer)
         result = None
         for c in models.usable(pool):
-            folder = home("reviews", ticket, "%s-%s-%d-%s" % (kind, subject, rounds, c["cli"]))
+            asked = prompt(ticket, kind, lane, subject, branch)
+            if lane == "code" and c["cli"] == "grok":  # its read-only mode has no shell
+                diff = small_diff(cwd, branch)
+                if diff is None:
+                    print("skipped %s: it cannot run git, and this change is too large to hand over" % models.name(c), file=sys.stderr)
+                    continue
+                asked += "\n\n# The change\n\nThis is the whole diff; you need not run git.\n\n" + diff
+            folder = home("reviews", ticket, "%s-%s-%d.%d-%s" % (kind, subject, len(track.records(notes, "ruling")), rounds, c["cli"]))
             before = tree_state(cwd)
-            state, text = models.attempt(c, folder, prompt(ticket, kind, lane, subject, branch), cwd, read_only=True)
+            state, text = models.attempt(c, folder, asked, cwd, read_only=True)
             if state == "running":
                 print("%s review still running (%s); run the same command again" % (kind, models.name(c)))
                 return 10
@@ -112,7 +129,7 @@ def run(argv):
                 continue
             found = VERDICT.findall(text)
             if state == "ok" and found:
-                result = (c, found[-1].lower(), VERDICT.sub("", text).strip())
+                result = (c, found[-1].lower(), track.REVIEW.sub("", VERDICT.sub("", text)).strip())
                 break
             if state == "ok":
                 os.rename(folder, folder + ".no-verdict-%d" % len(os.listdir(os.path.dirname(folder))))

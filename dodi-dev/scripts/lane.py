@@ -2,7 +2,7 @@
 """Run lanes: one Claude session per ticket, separate from the driver's.
 
   lane.py start TICKET mature|deliver [--writer codex|grok|gemini]
-  lane.py wait          until a lane ends; prints one line per ended lane. Exit 10: none ended yet
+  lane.py wait EPIC     until one of this epic's lanes ends, or a busy machine has room again. Exit 10: neither yet
   lane.py list          lanes on this machine
   lane.py stop TICKET
   lane.py capacity      can this machine take another lane? Exit 0 yes, 1 no
@@ -23,7 +23,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import models  # noqa: E402
 import track  # noqa: E402
-from common import (RATE_LIMIT, ROOT, Lock, Stop, alive, dirty, fetch, git, home, lane_live, lane_worktree, main,  # noqa: E402
+from common import (RATE_LIMIT, ROOT, Lock, Stop, alive_lane, dirty, end_jobs, fetch, git, holds, home, is_ancestor, lane_live, lane_worktree, main,  # noqa: E402
                     main_checkout, note_rate_limit, patience, rate_limited, read_json, settings, ticket_id, write_json)
 from review import base_of  # noqa: E402
 
@@ -66,13 +66,20 @@ def settle():
     time.sleep(max(0, last + settings()["machine"]["seconds_between_lane_starts"] - time.time()))
 
 
-def alive_lane(state):
-    return "ended" not in state and alive(state["pid"])
-
-
 def worktree(repo, item, ticket, lane):
     """The lane's worktree; an interrupted lane's is picked up as it was left."""
-    path, (_, tip) = lane_worktree(repo, ticket, lane), base_of(item, repo)
+    path, (_, tip), branch = lane_worktree(repo, ticket, lane), base_of(item, repo), "ticket/" + ticket.lower()
+    pushed = fetch(repo, branch) if lane == "deliver" else None
+    here = git("rev-parse", "--verify", "--quiet", "refs/heads/" + branch, cwd=repo, ok=None)
+    if pushed and here and not holds(repo, branch, pushed):  # another machine went on with it
+        busy = os.path.isdir(path) and dirty(path)
+        if busy or not is_ancestor(here, pushed, repo):
+            raise Stop("%s has work here and other work on origin; the two must be merged by hand first" % branch)
+        if os.path.isdir(path):
+            git("merge", "--quiet", "--ff-only", pushed, cwd=path)
+        else:
+            git("worktree", "prune", cwd=repo)
+            git("branch", "--force", branch, pushed, cwd=repo)
     if os.path.isdir(path):
         if lane == "mature":
             git("checkout", "--quiet", "--detach", tip, cwd=path)
@@ -81,9 +88,7 @@ def worktree(repo, item, ticket, lane):
     if lane == "mature":
         git("worktree", "add", "--quiet", "--detach", path, tip, cwd=repo)
         return path
-    branch = "ticket/" + ticket.lower()
-    pushed = fetch(repo, branch)
-    if git("rev-parse", "--verify", "--quiet", "refs/heads/" + branch, cwd=repo, ok=None):
+    if here:
         git("worktree", "add", "--quiet", path, branch, cwd=repo)
     else:
         git("worktree", "add", "--quiet", "--no-track", "-b", branch, path, pushed or tip, cwd=repo)
@@ -108,6 +113,7 @@ def start(ticket, lane, writer):
     with Lock("lane-start"):
         if lane_live(ticket):
             raise Stop("%s already has a lane running" % ticket)
+        end_jobs(ticket, "writes")  # a writer left by a lane that died must not share the worktree
         settle()
         busy = no_room()
         if busy:
@@ -117,7 +123,7 @@ def start(ticket, lane, writer):
         tier = "Standard" if writer else settings()["complexity"][level]["plan" if lane == "mature" else "code"]
         options = models.candidates(tier, cli="claude")
         log = home("logs", "%s-%s-%d.jsonl" % (ticket, lane, time.time()))
-        state = {"ticket": ticket, "lane": lane, "repo": repo, "worktree": path, "log": log, "started": time.time(),
+        state = {"ticket": ticket, "epic": item["parent"]["identifier"] if item["parent"] else ticket, "lane": lane, "repo": repo, "worktree": path, "log": log, "started": time.time(),
                  "model": options[0]["model"], "effort": options[0]["effort"], "writer": writer or "claude"}
         track.set_stage(ticket, "maturing" if lane == "mature" else "delivering")
         p = subprocess.Popen([sys.executable, os.path.abspath(__file__), "_run", ticket], cwd=repo, stdin=subprocess.DEVNULL,
@@ -176,9 +182,13 @@ def clean(s, ticket):
     if s["stage"] != "merged" or not landed or landed["head"] != git("rev-parse", "HEAD", cwd=path) or dirty(path):
         return "branch and worktree kept"
     git("worktree", "remove", "--force", path, cwd=repo)  # clean apart from ignored build output
+    pushed = fetch(repo, branch)
+    kept = pushed and not holds(repo, branch, pushed)
     git("branch", "-D", branch, cwd=repo)
-    if fetch(repo, branch):
-        git("push", "--quiet", "origin", "--delete", branch, cwd=repo)
+    if kept:
+        return "worktree removed; origin/%s kept, it has commits that did not land" % branch
+    if pushed:
+        git("push", "--quiet", "--force-with-lease=%s:%s" % (branch, pushed), "origin", ":refs/heads/" + branch, cwd=repo)
     return "branch and worktree removed"
 
 
@@ -193,20 +203,32 @@ def report(s):
         s.get("cleanup"), context, s["said"].replace("\n", "\n  "))
 
 
-def wait():
-    end = time.time() + max(patience(), int(os.environ.get("DODI_LANE_WAIT_SECONDS", "1500")))
+def wait(epic):
+    end, claimed = time.time() + max(patience(), int(os.environ.get("DODI_LANE_WAIT_SECONDS", "1500"))), 0
     while True:
-        done = [s for s in lanes() if not alive_lane(s) and not s.get("reported")]
+        mine = [s for s in lanes() if s.get("epic") == epic]
+        if any(s["ticket"] != epic for s in mine) and time.time() - claimed > 600:  # shows that the epic has a driver
+            claimed = time.time()
+            try:
+                track.claim(epic)
+            except Stop as e:
+                if e.code == 1:  # another machine took over; a failed call to Linear is tried again later
+                    raise
+        running = [s for s in mine if alive_lane(s)]  # asked once: a lane can end at any moment
+        done = [s["ticket"] for s in mine if s not in running and not s.get("reported")]
+        done = [read_json(home("lanes", t + ".json")) for t in done]  # read again: it may have written its result just now
         for s in done:
             print(report(s))
             write_json(home("lanes", s["ticket"] + ".json"), dict(s, reported=True))
         if done:
             return 0
-        running = [s for s in lanes() if alive_lane(s)]
-        if not running:
-            print("no lane is running")
+        busy = None if running else no_room()
+        if not running and not busy:
+            print("no lane is running, and there is room to start one")
             return 0
         if time.time() >= end:
+            if busy:
+                print("no lane is running, and none can start: " + busy)
             for s in running:
                 print(line(s))
             return 10
@@ -229,8 +251,8 @@ def run(argv):
         if o.get("writer") not in (None, "claude", "codex", "grok", "gemini"):
             raise Stop("--writer is codex, grok or gemini", 2)
         return start(ticket_id(args[1]), args[2], None if o.get("writer") == "claude" else o.get("writer"))
-    if args == ["wait"]:
-        return wait()
+    if args[:1] == ["wait"] and len(args) == 2:
+        return wait(ticket_id(args[1]))
     if args == ["list"]:
         for s in lanes():
             if alive_lane(s) or not s.get("reported"):
@@ -245,6 +267,7 @@ def run(argv):
         if not s or not alive_lane(s):
             raise Stop("%s has no lane running" % args[1])
         os.killpg(s["pid"], signal.SIGTERM)
+        end_jobs(s["ticket"], "writes", "reviews", "ci")
         write_json(home("lanes", s["ticket"] + ".json"), dict(s, ended=time.time(), exit=143, said="stopped by the driver", cleanup="branch and worktree kept"))
         print("stopped %s" % s["ticket"])
         return 0

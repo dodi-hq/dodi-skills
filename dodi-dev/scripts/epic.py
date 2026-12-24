@@ -17,7 +17,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import track  # noqa: E402
 from common import (Lock, Stop, default_branch, fetch, git, is_ancestor, lane_worktree, main, main_checkout, patience,  # noqa: E402
-                    ticket_id)
+                    home, read_json, ticket_id, write_json)
 from land import gh, open_pr  # noqa: E402
 
 
@@ -45,30 +45,61 @@ def sync(repo, epic, branch, base):
     return 0
 
 
-def pull_request(repo, branch, base):
+def latest_pr(repo, branch, base):
     found = json.loads(gh("pr", "list", "--head", branch, "--base", base, "--state", "all", "--limit", "1",
                           "--json", "url,state,headRefOid", cwd=repo))
+    return found[0] if found else None
+
+
+def pull_request(repo, branch, base):
+    found = latest_pr(repo, branch, base)
     if not found:
         raise Stop("%s has no pull request" % branch)
-    return found[0]
+    return found
+
+
+def unmerged(repo, epic, branch, base):
+    """Refuse to go on with an epic the person already merged, unless it has new tickets."""
+    left = [c["identifier"] for c in track.children(epic) if track.stage_of(c) not in ("merged", "canceled")]
+    if not left:
+        found = latest_pr(repo, branch, base)
+        if found and found["state"] == "MERGED":
+            raise Stop("the person already merged %s; run epic.py close %s" % (found["url"], epic))
+    return left
+
+
+def none_yet(head):
+    """Minutes since this commit was first seen without any checks."""
+    file = home("no-checks", head)
+    first = read_json(file) or time.time()
+    write_json(file, first)
+    return (time.time() - first) / 60
 
 
 def checks(repo, branch, base):
     end = time.time() + patience()
     while True:
         pr = pull_request(repo, branch, base)
-        rows = json.loads(gh("pr", "view", pr["url"], "--json", "statusCheckRollup", cwd=repo))["statusCheckRollup"]
-        if pr["headRefOid"] != fetch(repo, branch):
+        head, view = fetch(repo, branch), json.loads(gh("pr", "view", pr["url"], "--json", "statusCheckRollup,mergeable", cwd=repo))
+        if view.get("mergeable") == "CONFLICTING":
+            print("%s conflicts with %s; run epic.py sync" % (pr["url"], base))
+            return 1
+        rows = view["statusCheckRollup"]
+        if pr["headRefOid"] != head:
             rows = []  # GitHub has not caught up with the last push, so these are an older commit's results
-        state = {" / ".join(filter(None, (r.get("workflowName"), r.get("name") or r.get("context")))): (r.get("conclusion") or r.get("state") or "PENDING").upper() for r in rows}
-        bad = sorted(n for n, s in state.items() if s in ("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"))
-        good = [n for n, s in state.items() if s in ("SUCCESS", "NEUTRAL", "SKIPPED")]
+        state = [(" / ".join(filter(None, (r.get("workflowName"), r.get("name") or r.get("context")))),
+                  (r.get("conclusion") or r.get("state") or "PENDING").upper()) for r in rows]  # one name can report twice
+        bad = sorted({n for n, s in state if s in ("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE")})
+        good = [n for n, s in state if s in ("SUCCESS", "NEUTRAL", "SKIPPED")]
         if bad:
             print("failing on %s: %s" % (pr["url"], ", ".join(bad)))
             return 1
         if state and len(good) == len(state):
             print("green: %s" % pr["url"])
             return 0
+        if not state and none_yet(head) > 5:
+            print("GitHub has started no checks for %s in 5 minutes; find out why, or ask the person if this repository has none" % pr["url"])
+            return 1
         if time.time() >= end:
             print("%d of %d checks finished; run the same command again" % (len(good), len(state)))
             return 10
@@ -86,16 +117,18 @@ def run(argv):
     if cmd == "start":
         if track.APPROVED not in track.labels(track.issue(epic)):
             raise Stop("%s has no scope approval yet" % epic)
+        unmerged(repo, epic, branch, base)
         if not fetch(repo, branch):
             git("push", "--quiet", "origin", "%s:refs/heads/%s" % (fetch(repo, base), branch), cwd=repo)
         print(branch)
         return 0
     if cmd == "sync":
+        unmerged(repo, epic, branch, base)
         return sync(repo, epic, branch, base)
     if cmd == "checks":
         return checks(repo, branch, base)
     if cmd == "pr":
-        left = [c["identifier"] for c in track.children(epic) if track.stage_of(c) not in ("merged", "canceled")]
+        left = unmerged(repo, epic, branch, base)
         if left:
             raise Stop("still open: %s" % ", ".join(left))
         if not is_ancestor(fetch(repo, base), fetch(repo, branch), repo):
