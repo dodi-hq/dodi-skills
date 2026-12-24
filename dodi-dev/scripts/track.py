@@ -11,7 +11,8 @@
   track.py post TICKET KIND FILE        KIND: plan, decision, question, ruling or note ('-' reads stdin)
   track.py stage TICKET STAGE           maturing, planned, delivering, pr-open, merged or needs-human
   track.py rate TICKET COMPLEXITY       change the rating: simple, standard or complex
-  track.py fix EPIC TITLE FILE          file a repair ticket whose plan is FILE, ready to deliver
+  track.py fix EPIC TITLE COMPLEXITY FILE
+                                        file a repair ticket whose plan is FILE, ready to deliver
   track.py claim EPIC [--take-over]     this machine drives the epic; refused while another one does
 
 OUTLINE.json: {"team": "DOD", "project": {"name", "summary", "content"} or {"id"}, "parent": "DOD-1",
@@ -311,15 +312,17 @@ def create(path):
         print("%s %s %s" % (i["key"], i["id"], i["title"]))
 
 
-def fix(epic, title, path):
+def fix(epic, title, level, path):
     """A repair the driver found (failed CI, a sync conflict): no maturing lane, the same delivery reviews."""
+    if level not in settings()["complexity"]:
+        raise Stop("the rating is simple, standard or complex", 2)
     parent, text = issue(epic), open(path).read()
     if not text.strip():
         raise Stop("the plan file is empty", 2)
     if title in {c["title"] for c in children(epic) if stage_of(c) not in ("merged", "canceled")}:
         raise Stop("an open ticket with that title is already filed under %s" % epic)
     new = {"teamId": parent["team"]["id"], "title": title, "description": "Repair found while finishing %s." % epic,
-           "parentId": parent["id"], "labelIds": [label_id("complexity:simple", parent["team"])]}
+           "parentId": parent["id"], "labelIds": [label_id("complexity:" + level, parent["team"])]}
     ident = linear("mutation($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { identifier } } }",
                    {"input": new}, team_of(epic))["issueCreate"]["issue"]["identifier"]
     comment(ident, "# Plan\n\n" + text.strip())
@@ -385,7 +388,7 @@ def run(argv):
         print(__doc__)
         return 0 if argv else 2
     cmd, args = argv[0], argv[1:]
-    need = {"create": 1, "ready": 1, "epics": 1, "unblocks": 1, "brief": 1, "get": 2, "post": 3, "stage": 2, "rate": 2, "fix": 3}
+    need = {"create": 1, "ready": 1, "epics": 1, "unblocks": 1, "brief": 1, "get": 2, "post": 3, "stage": 2, "rate": 2, "fix": 4}
     if cmd in need and len(args) != need[cmd]:
         raise Stop("%s takes %d argument(s); see --help" % (cmd, need[cmd]), 2)
     if cmd == "create":
@@ -443,7 +446,7 @@ def run(argv):
         new = "complexity:" + args[1]
         update(item, add=[new], remove=[n for n in labels(item) if n.startswith("complexity:") and n != new])
     elif cmd == "fix":
-        fix(ticket_id(args[0]), args[1], args[2])
+        fix(ticket_id(args[0]), args[1], args[2], args[3])
     elif cmd == "claim" and args and args[1:] in ([], ["--take-over"]):
         claim(ticket_id(args[0]), bool(args[1:]))
     else:

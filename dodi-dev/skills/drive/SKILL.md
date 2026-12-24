@@ -45,6 +45,6 @@ When every ticket is merged:
 
 1. `epic.py sync EPIC`. If it reports a conflict, file a repair ticket as it says and return to the loop.
 2. Write the pull request text: what the epic ships, risks, migrations, how it was tested, and every decision that changed since the scope was approved. Then `epic.py pr EPIC FILE`.
-3. `epic.py checks EPIC` until it is green or failing. For a failure, have a subagent find the cause, file it with `track.py fix EPIC TITLE FILE`, and return to the loop: the repair gets the same reviews. After two failed repairs of the same check, ask the person.
+3. `epic.py checks EPIC` until it is green or failing. For a failure, have a subagent find the cause, file it with `track.py fix EPIC TITLE COMPLEXITY FILE`, rated with the table in the `assess` skill, and return to the loop: the repair gets the same reviews. After two failed repairs of the same check, ask the person.
 4. When it is green, give the person the link. **Gate 2: only they merge it.** Never merge it, enable auto-merge or push to the default branch.
 5. Once they have merged it, `epic.py close EPIC`.

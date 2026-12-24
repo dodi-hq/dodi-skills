@@ -18,9 +18,11 @@ Split approved work into tickets in Linear. The split, the links and the ratings
 
 | Rating | When |
 | --- | --- |
-| `simple` | One area, no data migration, and no change to permissions, money or a contract other code relies on |
+| `simple` | One area, no data migration, and no change to permissions, money, a contract other code relies on, or how physical goods are made |
 | `standard` | Anything between |
-| `complex` | Concurrency, ordering or recovery rules, data migration, money or permissions, a shared contract, or a design nobody has settled |
+| `complex` | Concurrency, ordering or recovery rules, data migration, money or permissions, a shared contract, a design nobody has settled, or anything that affects how physical goods are milled or processed |
+
+Physical goods are always `complex`, however small the change: a mistake is cut into real material. That includes how the BOM builder builds parts and how G-code is generated, and any code whose output feeds them.
 
 When unsure between two, take the higher.
 
