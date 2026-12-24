@@ -1,6 +1,6 @@
 {
   "name": "dodi-dev",
-  "version": "0.41.1",
+  "version": "1.0.0",
   "license": "MIT",
   "description": "Developer workflow, local epic orchestration, and PR lifecycle skills",
   "author": {

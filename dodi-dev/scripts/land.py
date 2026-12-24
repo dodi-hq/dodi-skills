@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Land the finished ticket in this worktree. Run it in the worktree, with no arguments.
+
+An epic's ticket is squashed onto its epic branch. A ticket with no epic gets a pull request to the default
+branch, which only the person merges. Nothing here ever writes to the default branch.
+Needs every code review and a CI pass on this exact commit.
+Exit: 0 landed; 1 refused (the reason is printed); 4 a conflict is waiting in the worktree: resolve it, finish
+the rebase or merge, then run ci.py, review.py and land.py again; 5 brought up to date: run ci.py, then land.py.
+"""
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ci  # noqa: E402
+import review  # noqa: E402
+import track  # noqa: E402
+from common import (Lock, Stop, default_branch, dirty, fetch, git, home, is_ancestor, main, main_checkout, patch_id,  # noqa: E402
+                    write_json)
+
+
+def gh(*args, cwd):
+    p = subprocess.run(["gh", *args], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    if p.returncode:
+        raise Stop("gh %s failed: %s" % (" ".join(args[:2]), p.stderr.strip()[-500:]), 2)
+    return p.stdout.strip()
+
+
+def open_pr(cwd, branch, base, title, body):
+    """The branch's open pull request, created when there is none."""
+    url = gh("pr", "list", "--head", branch, "--base", base, "--state", "open", "--json", "url", "--jq", ".[0].url // \"\"", cwd=cwd)
+    return url or gh("pr", "create", "--head", branch, "--base", base, "--title", title, "--body", body, cwd=cwd).splitlines()[-1]
+
+
+def bring_up_to_date(cwd, repo, target, tip):
+    """Put the ticket on top of the target's tip. A branch that merges the default branch is merged, never rebased."""
+    upstream = fetch(repo, default_branch(repo))
+    how = ["merge", "--no-edit", tip] if carries(cwd, upstream, tip) else ["rebase", tip]
+    p = git(*how, cwd=cwd, ok=None, raw=True)
+    if p.returncode:
+        files = git("diff", "--name-only", "--diff-filter=U", cwd=cwd)
+        if not files:
+            raise Stop("git %s failed: %s" % (how[0], (p.stderr or p.stdout).strip()[-500:]), 2)
+        print("%s onto %s stopped on conflicts in:\n%s" % (how[0], target, files))
+        return 4
+    print("brought up to date with %s; run ci.py, then land.py" % target)
+    return 5
+
+
+def carries(cwd, upstream, tip):
+    """The branch brings default-branch commits the epic does not have yet: a sync ticket."""
+    base = git("merge-base", upstream, "HEAD", cwd=cwd)
+    return not is_ancestor(base, tip, cwd)
+
+
+def run(argv):
+    if argv:
+        print(__doc__)
+        return 0 if argv[0] in ("-h", "--help") else 2
+    cwd = git("rev-parse", "--show-toplevel")
+    ticket, repo = ci.ticket_here(cwd), main_checkout(cwd)
+    if dirty(cwd):
+        raise Stop("commit your changes first")
+    item, head = track.issue(ticket), git("rev-parse", "HEAD", cwd=cwd)
+    target, tip = review.base_of(item, repo)
+    mark = "Landed-From: %s %s" % (ticket, head)
+    with Lock("land-%s-%s" % (repo, target)):
+        tip = fetch(repo, target)
+        landed = git("log", "-1", "--format=%H", "--fixed-strings", "--grep", mark, tip, cwd=cwd)
+        if not landed:
+            if not is_ancestor(tip, head, cwd):
+                return bring_up_to_date(cwd, repo, target, tip)
+            if not ci.passed(ticket, head):
+                raise Stop("no CI pass recorded for this commit; run ci.py")
+            notes, subject = track.comments(ticket), patch_id(tip, head, cwd)
+            for kind in ("code", "code-coherence"):
+                if not track.approved(notes, kind, subject):
+                    raise Stop("this change has no approved %s review; run review.py %s code" % (kind, ticket))
+            branch = git("branch", "--show-current", cwd=cwd)
+            if not item["parent"]:
+                git("push", "--quiet", "--force-with-lease", "origin", "HEAD:refs/heads/" + branch, cwd=cwd)
+                url = open_pr(cwd, branch, target, "%s: %s" % (ticket, item["title"]), "Part of %s\n\nReviews are on the ticket." % ticket)
+                track.set_stage(ticket, "pr-open")
+                print("ready for the person to merge: " + url)
+                return 0
+            if not target.startswith("epic/") or target == default_branch(repo):
+                raise Stop("refusing to write to %s" % target, 2)
+            parents = ["-p", tip] + (["-p", head] if carries(cwd, fetch(repo, default_branch(repo)), tip) else [])
+            landed = git("commit-tree", head + "^{tree}", *parents, "-m", "%s: %s" % (ticket, item["title"]), "-m", mark, cwd=cwd)
+            git("push", "--quiet", "origin", "%s:refs/heads/%s" % (landed, target), cwd=cwd)  # refused if the branch moved
+            if not is_ancestor(landed, fetch(repo, target), cwd):
+                raise Stop("the push did not reach %s; run land.py again" % target, 2)
+        track.set_stage(ticket, "merged")
+        write_json(home("landed", ticket + ".json"), {"head": head, "commit": landed, "target": target})
+    print("landed %s on %s as %s" % (ticket, target, landed[:12]))
+    return 0
+
+
+if __name__ == "__main__":
+    main(run)

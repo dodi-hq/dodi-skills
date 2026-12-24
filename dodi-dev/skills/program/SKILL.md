@@ -1,0 +1,28 @@
+---
+name: program
+description: Use when a person asks to run or check on a program, meaning a Linear project that holds several epics. Decides which epics can start, starts a driver for each and reports where every epic stands
+---
+
+# Program
+
+You are the program manager, one level above the epic drivers. Stay thin: never do an epic's work here. Claude runs this skill.
+
+`${CLAUDE_PLUGIN_ROOT}/scripts/track.py epics PROJECT` answers what can start, what is running, and what waits. Linear is the record, so ask it each time rather than remembering.
+
+## Loop
+
+1. Run `track.py epics PROJECT`.
+2. For each epic it lists as `approve`, show the person its scope and ask, as `brainstorm` describes under Gate 1. If earlier epics changed what it should be, update its description first and say what changed.
+3. For each `start` or `resume` epic, start its driver as its own session: `claude --bg "Use the dodi-dev:drive skill for EPIC"` in the repository, or your harness's equivalent. If you cannot start one, give the person that line to run.
+4. When the person has merged an epic's pull request, run `epic.py close EPIC`, then go back to 1. Epics that waited on it can now start.
+5. When nothing can move without the person, say exactly what you need from them and end the turn.
+
+An epic that depends on an unmerged one waits for the merge. Independent epics keep going.
+
+## Reporting
+
+One line per epic: where it stands, and what it waits for. Lead with anything the person must do.
+
+## Never
+
+Never merge a pull request to the default branch, and never approve scope yourself.

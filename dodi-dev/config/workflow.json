@@ -1,0 +1,14 @@
+{
+  "complexity": {
+    "simple":   {"plan": "Standard", "code": "Standard", "review": "Capable",  "coherence": "Capable",  "combined": true},
+    "standard": {"plan": "Capable",  "code": "Standard", "review": "Capable",  "coherence": "Frontier", "combined": false},
+    "complex":  {"plan": "Frontier", "code": "Capable",  "review": "Frontier", "coherence": "Frontier", "combined": false}
+  },
+  "max_review_rounds": 3,
+  "machine": {
+    "max_load_per_cpu": 0.8,
+    "min_free_memory_percent": 25,
+    "seconds_between_lane_starts": 60,
+    "minutes_to_wait_after_rate_limit": 30
+  }
+}

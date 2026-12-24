@@ -1,0 +1,495 @@
+#!/usr/bin/env -S python3 -W ignore::ResourceWarning
+"""The workflow scripts end to end, on real git repositories, with Linear, gh and the model CLIs faked."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPTS = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+sys.path.insert(1, SCRIPTS)
+import plugin_release  # noqa: E402
+from fake_linear import Linear  # noqa: E402
+
+# Answers from $REVIEWS, one word per call: APPROVED, CHANGES, LIMIT, SILENT, WRITE.
+REVIEWER = """#!/usr/bin/env bash
+cat >>"$FAKE/prompts"; echo "$(basename "$0") $*" >>"$FAKE/calls"
+n=$(cat "$FAKE/n" 2>/dev/null || echo 0); echo $((n+1)) >"$FAKE/n"
+set -- $(cat "$FAKE/reviews"); shift "$n"; word=${1:-APPROVED}
+case "$word" in
+  LIMIT) echo "You've hit your usage limit" >&2; exit 1;;
+  SILENT) echo "I looked at it."; exit 0;;
+  WRITE) echo oops >stray.txt;;
+  SLOW) sleep 6; word=APPROVED;;
+esac
+echo "Finding text."; echo "VERDICT: $word"
+"""
+GH = """#!/usr/bin/env bash
+echo "gh $*" >>"$FAKE/calls"
+case "$1 $2" in
+  "pr list") case "$*" in *headRefOid*) cat "$FAKE/pr" 2>/dev/null || echo '[]';; *) echo "";; esac;;
+  "pr create") echo https://github.test/pr/1;;
+  "pr view") cat "$FAKE/checks";;
+  *) exit 9;;
+esac
+"""
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.dir = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.linear = Linear()
+        server = self.linear.serve()
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        bin_ = self.path("bin")
+        os.mkdir(bin_)
+        for name, text in (("codex", REVIEWER), ("claude", REVIEWER), ("gh", GH)):
+            with open(os.path.join(bin_, name), "w") as f:
+                f.write(text)
+            os.chmod(f.name, 0o755)
+        os.mkdir(self.path("fake"))
+        self.write("fake/reviews", "")
+        identity = {"GIT_%s_%s" % (w, k): "t@t" for w in ("AUTHOR", "COMMITTER") for k in ("NAME", "EMAIL")}
+        self.env = dict(os.environ, PATH=bin_ + ":" + os.environ["PATH"], DODI_LINEAR_URL=self.linear.url, LINEAR_API_KEY="k",
+                        DODI_DEV_HOME=self.path("home"), FAKE=self.path("fake"), DODI_WAIT_SECONDS="20", GIT_CONFIG_GLOBAL="/dev/null", **identity)
+        self.env.pop("DODI_WRITER", None)
+        self.git("init", "-q", "--bare", "-b", "main", self.path("origin"), cwd=self.dir)
+        self.repo = self.path("app")
+        self.git("clone", "-q", self.path("origin"), self.repo, cwd=self.dir)
+        self.write("app/a.txt", "one\n")
+        self.commit(self.repo, "first")
+        self.git("push", "-q", "origin", "HEAD:main")
+        self.git("remote", "set-head", "origin", "main")
+
+    def path(self, *p):
+        return os.path.join(self.dir, *p)
+
+    def write(self, name, text):
+        with open(self.path(name), "w") as f:
+            f.write(text)
+        return self.path(name)
+
+    def git(self, *a, cwd=None, code=0):
+        p = subprocess.run(["git", *a], cwd=cwd or self.repo, env=self.env, capture_output=True, text=True)
+        self.assertEqual(p.returncode, code, p.stderr)
+        return p.stdout.strip()
+
+    def commit(self, cwd, message):
+        self.git("add", "-A", cwd=cwd)
+        self.git("commit", "-qm", message, cwd=cwd)
+
+    def do(self, script, *a, code=0, cwd=None, **env):
+        p = subprocess.run([sys.executable, os.path.join(SCRIPTS, script + ".py"), *a], cwd=cwd or self.repo,
+                           env=dict(self.env, **env), capture_output=True, text=True)
+        self.assertEqual(p.returncode, code, "%s %s\n%s\n%s" % (script, a, p.stdout, p.stderr))
+        return p.stdout + p.stderr
+
+    def calls(self):
+        return open(self.path("fake/calls")).read() if os.path.exists(self.path("fake/calls")) else ""
+
+    def reviews(self, words):
+        self.write("fake/reviews", words)
+        self.write("fake/n", "0")
+
+    def outline(self, name="o.json", **o):
+        return self.write(name, json.dumps(dict({"team": "DOD"}, **o)))
+
+    def epic(self, *tickets, approve=True):
+        """DOD-1 with child tickets given as (key, complexity, blocked_by)."""
+        self.do("track", "create", self.outline(issues=[dict(self.item("epic", "standard"), epic=True)]))
+        if tickets:
+            self.do("track", "create", self.outline(parent="DOD-1", issues=[self.item(*t) for t in tickets]))
+        if approve:
+            self.do("track", "approve", "DOD-1")
+            self.do("epic", "start", "DOD-1")
+
+    @staticmethod
+    def item(key, complexity="simple", blocked_by=()):
+        return {"key": key, "title": "Title " + key, "description": "About " + key, "complexity": complexity, "blocked_by": list(blocked_by)}
+
+    def planned(self, ticket):
+        self.do("track", "post", ticket, "plan", self.write("plan.md", "Do %s." % ticket))
+        self.do("review", ticket, "plan")
+        self.do("track", "stage", ticket, "planned")
+
+    def tree(self, ticket, name="b.txt", text="two\n"):
+        """A delivery worktree with one commit."""
+        path = self.path(ticket.lower())
+        self.git("fetch", "-q")
+        self.git("worktree", "add", "-q", "-b", "ticket/" + ticket.lower(), path, "origin/epic/dod-1")
+        with open(os.path.join(path, name), "w") as f:
+            f.write(text)
+        self.commit(path, "work")
+        return path
+
+
+class Filing(Base):
+    def test_program_epics_children_and_links(self):
+        file = self.outline(project={"name": "Rewrite", "summary": "s", "content": "c"}, issues=[
+            dict(self.item("one"), epic=True), dict(self.item("two", "complex", ["one"]), epic=True)])
+        self.do("track", "create", file)
+        out = self.do("track", "epics", "https://linear.test/project/x-p1/overview")
+        self.assertRegex(out, r"approve +DOD-1")
+        self.assertRegex(out, r"blocked +DOD-2 .*by DOD-1")
+        self.do("track", "approve", "DOD-1")
+        self.assertRegex(self.do("track", "epics", "p1"), r"start +DOD-1")
+
+    def test_rerun_after_a_crash_files_nothing_twice(self):
+        self.epic()
+        for cut in range(12):  # stop after each write in turn, then run again
+            self.linear.fail_after = cut
+            title = "cut%d" % cut
+            file = self.outline(parent="DOD-1", issues=[self.item(title + "a"), self.item(title + "b", "simple", [title + "a"])])
+            before = open(file).read()
+            subprocess.run([sys.executable, SCRIPTS + "/track.py", "create", file], env=self.env, capture_output=True)
+            self.linear.fail_after = None
+            if cut % 2:
+                self.write("o.json", before)  # even with the file's ids lost
+            self.do("track", "create", file)
+            made = [i["id"] for i in self.linear.issues.values() if i["title"].startswith("Title " + title + "a") or i["title"].startswith("Title " + title + "b")]
+            self.assertEqual(len(made), 2, title)
+            self.assertEqual(self.linear.relations.count((made[0], made[1])), 1, title)
+
+    def test_bad_outlines_file_nothing(self):
+        for issues in ([], [self.item("a", "easy")], [self.item("a", "simple", ["nope"])],
+                       [self.item("a", "simple", ["b"]), self.item("b", "simple", ["a"])]):
+            self.do("track", "create", self.outline(issues=issues), code=2)
+        self.assertEqual(self.linear.issues, {})
+
+
+class Ready(Base):
+    def test_what_can_start(self):
+        self.epic(("a",), ("b", "simple", ["a"]), ("c", "complex"), approve=False)
+        self.do("track", "ready", "DOD-1", code=1)
+        self.do("track", "approve", "DOD-1")
+        out = self.do("track", "ready", "DOD-1")
+        self.assertRegex(out, r"mature +DOD-2")
+        self.assertRegex(out, r"blocked +DOD-3 .*by DOD-2")
+        self.assertRegex(out, r"mature +DOD-4 +complex")
+        self.assertIn("DOD-3", self.do("track", "unblocks", "DOD-2"))
+        self.do("track", "stage", "DOD-2", "merged")
+        out = self.do("track", "ready", "DOD-1")
+        self.assertIn("1 of 3 merged", out)
+        self.assertRegex(out, r"mature +DOD-3")
+
+    def test_a_question_waits_for_the_ruling(self):
+        self.epic(("a",))
+        self.do("track", "stage", "DOD-2", "maturing")
+        self.do("track", "post", "DOD-2", "question", self.write("q", "Which?"))
+        self.assertRegex(self.do("track", "ready", "DOD-1"), r"needs-human +DOD-2")
+        self.do("track", "post", "DOD-2", "ruling", self.write("r", "This one."))
+        self.assertRegex(self.do("track", "ready", "DOD-1"), r"resume +DOD-2 .*mature")
+        self.assertIn("This one.", self.do("track", "brief", "DOD-2"))
+
+    def test_one_machine_drives(self):
+        self.epic()
+        self.do("track", "claim", "DOD-1", DODI_HOST="mac")
+        self.do("track", "claim", "DOD-1", DODI_HOST="mac")
+        self.assertIn("mac", self.do("track", "claim", "DOD-1", code=1, DODI_HOST="other"))
+        self.do("track", "claim", "DOD-1", "--take-over", DODI_HOST="other")
+        self.assertEqual(sum(c["body"].startswith("# Driver") for c in self.linear.comments), 1)
+
+
+class Reviews(Base):
+    def test_simple_gets_one_review_and_standard_gets_two(self):
+        self.epic(("a",), ("b", "standard"))
+        self.planned("DOD-2")
+        self.assertEqual(self.calls().count("codex exec"), 1)
+        self.planned("DOD-3")
+        self.assertEqual(self.calls().count("codex exec"), 3)
+        prompts = open(self.path("fake/prompts")).read()
+        self.assertIn("Review kind: plan-coherence", prompts)
+        self.assertIn("About epic", prompts)
+        self.assertIn("read-only", self.calls())
+
+    def test_a_plan_needs_its_own_approval(self):
+        self.epic(("a",))
+        self.do("track", "post", "DOD-2", "plan", self.write("p", "v1"))
+        self.do("track", "stage", "DOD-2", "planned", code=1)
+        self.do("review", "DOD-2", "plan")
+        self.do("track", "post", "DOD-2", "plan", self.write("p", "v2"))
+        self.do("track", "stage", "DOD-2", "planned", code=1)
+
+    def test_round_limit_then_ruling(self):
+        self.epic(("a",))
+        self.reviews("CHANGES CHANGES CHANGES APPROVED")
+        for n in range(3):
+            self.do("track", "post", "DOD-2", "plan", self.write("p", "v%d" % n))
+            self.do("review", "DOD-2", "plan", code=1)
+            self.assertIn("unchanged", self.do("review", "DOD-2", "plan", code=1))  # asked again, no new review
+        self.do("track", "post", "DOD-2", "plan", self.write("p", "v4"))
+        self.do("review", "DOD-2", "plan", code=3)
+        self.assertEqual(self.calls().count("codex exec"), 3)
+        self.do("track", "post", "DOD-2", "ruling", self.write("r", "go"))
+        self.do("review", "DOD-2", "plan")
+
+    def test_never_the_writers_vendor(self):
+        self.epic(("a",))
+        self.do("track", "post", "DOD-2", "plan", self.write("p", "v1"))
+        self.do("review", "DOD-2", "plan", DODI_WRITER="codex")
+        self.assertNotIn("codex", self.calls())
+        self.assertIn("claude --print", self.calls())
+
+    def test_a_usage_limit_leaves_no_reviewer(self):
+        self.epic(("a",))
+        self.do("track", "post", "DOD-2", "plan", self.write("p", "v1"))
+        self.reviews("LIMIT")
+        self.do("review", "DOD-2", "plan", code=4)
+        self.assertEqual(self.linear.comments[-1]["body"][:6], "# Plan")
+        self.do("review", "DOD-2", "plan", "--same-vendor", "yes")
+
+    def test_no_verdict_is_not_an_approval(self):
+        self.epic(("a",))
+        self.do("track", "post", "DOD-2", "plan", self.write("p", "v1"))
+        self.reviews("SILENT")
+        self.do("review", "DOD-2", "plan", code=4)
+        self.do("track", "stage", "DOD-2", "planned", code=1)
+
+    def test_a_reviewer_that_writes_is_not_trusted(self):
+        self.epic(("a",))
+        self.do("track", "post", "DOD-2", "plan", self.write("p", "v1"))
+        self.reviews("WRITE")
+        self.do("review", "DOD-2", "plan", code=2)
+        self.do("track", "stage", "DOD-2", "planned", code=1)
+
+    def test_a_slow_review_is_picked_up_again(self):
+        self.epic(("a",))
+        self.do("track", "post", "DOD-2", "plan", self.write("p", "v1"))
+        self.reviews("SLOW")
+        self.do("review", "DOD-2", "plan", code=10, DODI_WAIT_SECONDS="1")
+        self.do("review", "DOD-2", "plan")
+        self.assertEqual(self.calls().count("codex exec"), 1)
+
+
+class Landing(Base):
+    def ready_to_land(self, ticket, **kw):
+        path = self.tree(ticket, **kw)
+        self.do("review", ticket, "code", cwd=path)
+        self.do("ci", "--", "true", cwd=path)
+        return path
+
+    def test_lands_as_one_commit_and_only_once(self):
+        self.epic(("a",))
+        path = self.ready_to_land("DOD-2")
+        main = self.git("ls-remote", "origin", "main")
+        self.do("land", cwd=path)
+        self.do("land", cwd=path)
+        self.git("fetch", "-q")
+        self.assertEqual(self.git("rev-list", "--count", "origin/main..origin/epic/dod-1"), "1")
+        self.assertEqual(self.git("show", "origin/epic/dod-1:b.txt"), "two")
+        self.assertEqual(self.git("ls-remote", "origin", "main"), main)
+        self.assertIn("1 of 1 merged", self.do("track", "ready", "DOD-1"))
+
+    def test_needs_review_and_ci_of_this_commit(self):
+        self.epic(("a",))
+        path = self.tree("DOD-2")
+        self.assertIn("no CI pass", self.do("land", cwd=path, code=1))
+        self.do("ci", "--", "false", cwd=path, code=1)
+        self.assertIn("no CI pass", self.do("land", cwd=path, code=1))
+        self.do("ci", "--", "true", cwd=path)
+        self.assertIn("no approved code review", self.do("land", cwd=path, code=1))
+        self.do("review", "DOD-2", "code", cwd=path)
+        self.write("dod-2/b.txt", "changed after review\n")
+        self.do("land", cwd=path, code=1)
+        self.commit(path, "more")
+        self.assertIn("no CI pass", self.do("land", cwd=path, code=1))
+        self.do("ci", "--", "true", cwd=path)
+        self.assertIn("no approved code review", self.do("land", cwd=path, code=1))
+
+    def test_second_lane_rebases_reruns_ci_and_keeps_its_review(self):
+        self.epic(("a",), ("b",))
+        first, second = self.ready_to_land("DOD-2"), self.ready_to_land("DOD-3", name="c.txt")
+        self.do("land", cwd=first)
+        self.do("land", cwd=second, code=5)
+        self.assertIn("no CI pass", self.do("land", cwd=second, code=1))
+        self.do("ci", "--", "test -f b.txt", cwd=second)
+        self.do("land", cwd=second)
+
+    def test_a_conflict_waits_and_its_fix_is_reviewed(self):
+        self.epic(("a",), ("b",))
+        first, second = self.ready_to_land("DOD-2"), self.ready_to_land("DOD-3", text="three\n")
+        self.do("land", cwd=first)
+        self.assertIn("b.txt", self.do("land", cwd=second, code=4))
+        self.do("land", cwd=second, code=1)
+        self.write("dod-3/b.txt", "two\nthree\n")
+        self.git("add", "-A", cwd=second)
+        self.git("-c", "core.editor=true", "rebase", "--continue", cwd=second)
+        self.do("ci", "--", "true", cwd=second)
+        self.assertIn("no approved code review", self.do("land", cwd=second, code=1))
+        self.do("review", "DOD-3", "code", cwd=second)
+        self.do("land", cwd=second)
+
+    def test_a_ticket_without_an_epic_becomes_a_pull_request(self):
+        self.do("track", "create", self.outline(issues=[self.item("solo")]))
+        self.git("worktree", "add", "-q", "-b", "ticket/dod-1", self.path("solo"), "origin/main")
+        self.write("solo/s.txt", "s\n")
+        self.commit(self.path("solo"), "work")
+        self.do("review", "DOD-1", "code", cwd=self.path("solo"))
+        self.do("ci", "--", "true", cwd=self.path("solo"))
+        main = self.git("ls-remote", "origin", "main")
+        self.assertIn("github.test/pr/1", self.do("land", cwd=self.path("solo")))
+        self.assertEqual(self.git("ls-remote", "origin", "main"), main)
+        self.assertIn("stage: pr-open", self.do("track", "brief", "DOD-1"))
+
+    def test_ci_uses_the_repositorys_selector(self):
+        self.epic(("a",))
+        path = self.tree("DOD-2", name=".dodi-dev.json", text='{"ci": "git diff --name-only {base}... | grep -q dodi-dev"}')
+        self.assertIn("origin/epic/dod-1", self.do("ci", cwd=path))
+
+
+class Epic(Base):
+    def test_sync_pr_checks_and_close(self):
+        self.epic(("a",))
+        body = self.write("body", "Ships a.")
+        self.assertIn("still open: DOD-2", self.do("epic", "pr", "DOD-1", body, code=1))
+        self.do("track", "stage", "DOD-2", "merged")
+        self.write("app/m.txt", "main moved\n")
+        self.commit(self.repo, "main moved")
+        self.git("push", "-q", "origin", "HEAD:main")
+        self.assertIn("behind", self.do("epic", "pr", "DOD-1", body, code=1))
+        self.do("epic", "sync", "DOD-1")
+        self.do("epic", "pr", "DOD-1", body)
+        self.assertNotIn("merge", self.calls())
+        head = self.git("ls-remote", "origin", "epic/dod-1").split()[0]
+        pr = {"url": "u", "state": "OPEN", "headRefOid": head}
+        self.write("fake/pr", json.dumps([pr]))
+        for rows, code in (([], 10), ([{"name": "x", "conclusion": "", "state": None}], 10),
+                           ([{"name": "x", "conclusion": "SUCCESS"}, {"context": "y", "state": "PENDING"}], 10),
+                           ([{"name": "x", "workflowName": "a", "conclusion": "FAILURE"}, {"name": "x", "workflowName": "b", "conclusion": "SUCCESS"}], 1),
+                           ([{"name": "x", "conclusion": "SUCCESS"}], 0)):
+            self.write("fake/checks", json.dumps({"statusCheckRollup": rows}))
+            self.do("epic", "checks", "DOD-1", code=code, DODI_WAIT_SECONDS="0")
+        self.write("fake/pr", json.dumps([dict(pr, headRefOid="older")]))
+        self.do("epic", "checks", "DOD-1", code=10, DODI_WAIT_SECONDS="0")
+        self.do("epic", "close", "DOD-1", code=1)
+        self.write("fake/pr", json.dumps([dict(pr, state="MERGED")]))
+        self.do("epic", "close", "DOD-1")
+        self.assertEqual(self.git("ls-remote", "origin", "epic/dod-1"), "")
+
+    def test_a_sync_conflict_is_repaired_by_a_ticket(self):
+        self.epic(("a",))
+        path = self.tree("DOD-2", name="a.txt", text="epic\n")
+        self.do("review", "DOD-2", "code", cwd=path)
+        self.do("ci", "--", "true", cwd=path)
+        self.do("land", cwd=path)
+        self.write("app/a.txt", "main\n")
+        self.commit(self.repo, "main changed it")
+        self.git("push", "-q", "origin", "HEAD:main")
+        self.assertIn("a.txt", self.do("epic", "sync", "DOD-1", code=1))
+        self.assertIn("DOD-3", self.do("track", "fix", "DOD-1", "Merge main", self.write("p", "Merge main, keep both.")))
+        self.assertRegex(self.do("track", "ready", "DOD-1"), r"deliver +DOD-3")
+        self.do("track", "fix", "DOD-1", "Merge main", self.path("p"), code=1)
+        self.git("fetch", "-q")
+        fix = self.path("dod-3")
+        self.git("worktree", "add", "-q", "-b", "ticket/dod-3", fix, "origin/epic/dod-1")
+        self.git("merge", "-q", "origin/main", cwd=fix, code=1)
+        self.write("dod-3/a.txt", "epic main\n")
+        self.commit(fix, "merge")
+        self.do("review", "DOD-3", "code", cwd=fix)
+        self.do("ci", "--", "true", cwd=fix)
+        self.do("land", cwd=fix)
+        self.assertIn("already in sync", self.do("epic", "sync", "DOD-1"))
+
+
+class Lanes(Base):
+    """The lane session is faked by a script that runs the same commands a real one would."""
+
+    def setUp(self):
+        super().setUp()
+        config = self.path("plugin")
+        shutil.copytree(os.path.dirname(SCRIPTS), config, ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        file = config + "/config/workflow.json"
+        rules = json.load(open(file))
+        rules["machine"].update(max_load_per_cpu=1000, min_free_memory_percent=0, seconds_between_lane_starts=0)
+        json.dump(rules, open(file, "w"))
+        self.rules, self.rules_file, self.scripts = rules, file, config + "/scripts/"
+
+    def lane(self, *a, code=0, **env):
+        p = subprocess.run([sys.executable, self.scripts + "lane.py", *a], cwd=self.repo, env=dict(self.env, DODI_LANE_WAIT_SECONDS="60", **env),
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, code, p.stdout + p.stderr)
+        return p.stdout + p.stderr
+
+    def session(self, script):
+        with open(self.path("bin/claude"), "w") as f:
+            f.write('#!/usr/bin/env bash\nset -e\necho "claude $*" >>"$FAKE/calls"\nS=%s\n%s\n' % (self.scripts, script) +
+                    'echo \'{"type":"result","result":"done","session_id":"s","usage":{"input_tokens":5}}\'\n')
+
+    def test_a_ticket_goes_through_both_lanes(self):
+        self.epic(("a",))
+        self.session('echo "the plan" >"$FAKE/p"; "$S/track.py" post DOD-2 plan "$FAKE/p" >&2; "$S/review.py" DOD-2 plan >&2; "$S/track.py" stage DOD-2 planned')
+        self.lane("start", "DOD-2", "deliver", code=1)
+        self.lane("start", "DOD-2", "mature")
+        self.assertIn("ticket is planned", self.lane("wait"))
+        self.assertIn("no lane is running", self.lane("wait"))
+        self.assertFalse(os.path.exists(self.path("app-lanes/dod-2-mature")))
+        self.session('echo new >n.txt; git add -A; git commit -qm w; "$S/review.py" DOD-2 code >&2; "$S/ci.py" -- true >&2; "$S/land.py" >&2')
+        self.lane("start", "DOD-2", "deliver")
+        self.assertIn("branch and worktree removed", self.lane("wait"))
+        self.assertFalse(os.path.exists(self.path("app-lanes/dod-2-deliver")))
+        self.assertEqual(self.git("branch", "--list", "ticket/*"), "")
+        self.assertIn("--permission-mode auto", self.calls())
+
+    def test_unfinished_work_is_kept_and_picked_up(self):
+        self.epic(("a",))
+        self.planned("DOD-2")
+        self.session('echo half >h.txt; exit 3')
+        self.lane("start", "DOD-2", "deliver")
+        self.assertIn("exit 3", self.lane("wait"))
+        self.assertTrue(os.path.exists(self.path("app-lanes/dod-2-deliver/h.txt")))
+        self.assertRegex(self.do("track", "ready", "DOD-1"), r"resume +DOD-2 .*deliver")
+        self.session('test -f h.txt')
+        self.lane("start", "DOD-2", "deliver")
+        self.assertIn("exit 0", self.lane("wait"))
+
+    def test_running_lanes_block_a_second_and_can_be_stopped(self):
+        self.epic(("a",))
+        self.session("sleep 30")
+        self.lane("start", "DOD-2", "mature")
+        self.assertRegex(self.do("track", "ready", "DOD-1"), r"running +DOD-2")
+        self.assertIn("already", self.lane("start", "DOD-2", "mature", code=1))
+        self.assertTrue(plugin_release.legs_on(self.scripts + "lane.py"))  # a release waits for this lane
+        self.lane("stop", "DOD-2")
+        self.assertIn("stopped by the driver", self.lane("wait"))
+
+    def test_no_room(self):
+        self.epic(("a",), ("b",), ("c", "simple", ["a"]))
+        self.assertIn("waits on DOD-2", self.lane("start", "DOD-4", "mature", code=1))
+        for change, reason in (({"max_load_per_cpu": -1}, "processors"), ({"min_free_memory_percent": 101}, "memory")):
+            json.dump(dict(self.rules, machine=dict(self.rules["machine"], **change)), open(self.rules_file, "w"))
+            self.assertIn(reason, self.lane("start", "DOD-2", "mature", code=1))
+        json.dump(dict(self.rules, machine=dict(self.rules["machine"], seconds_between_lane_starts=4)), open(self.rules_file, "w"))
+        self.session("sleep 20")
+        self.lane("start", "DOD-2", "mature")
+        began = time.time()
+        self.lane("start", "DOD-3", "mature")
+        self.assertGreater(time.time() - began, 3)
+        self.lane("stop", "DOD-2")
+        self.lane("stop", "DOD-3")
+
+    def test_a_usage_limit_holds_new_lanes(self):
+        self.epic(("a",))
+        self.session("echo \"You've hit your weekly limit\" >&2; exit 1")
+        self.lane("start", "DOD-2", "mature")
+        self.lane("wait")
+        self.assertIn("usage limit", self.lane("start", "DOD-2", "mature", code=1))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        unittest.main(verbosity=1, warnings="ignore")
+    # One process per class: the tests mostly wait on git and on faked sessions.
+    names = [c.__name__ for c in Base.__subclasses__()]
+    runs = [subprocess.Popen([sys.executable, os.path.abspath(__file__), n], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for n in names]
+    for name, run in zip(names, runs):
+        print("== %s\n%s" % (name, run.communicate()[0]))
+    sys.exit(any(r.returncode for r in runs))

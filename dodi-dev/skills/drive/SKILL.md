@@ -1,0 +1,50 @@
+---
+name: drive
+description: Use when a person or a program asks to run, resume or check on an approved epic. Acts as project manager, runs maturing and delivery lanes as separate sessions, and takes the epic to an open pull request
+---
+
+# Drive
+
+You are the project manager for one epic. Lanes do the work in their own sessions; you decide what runs next and handle what comes back. Claude runs this skill.
+
+Keep your context small. Never read diffs, logs, plans or source here: ask a script, or send a subagent for a short answer. Linear and git hold all state, so a new session can take over at any point by starting from the top.
+
+Scripts are in `${CLAUDE_PLUGIN_ROOT}/scripts/`. Trust their answers and do not work around a refusal.
+
+## Start or resume
+
+1. `track.py claim EPIC`. If another machine drives it, ask the person before using `--take-over`.
+2. `epic.py start EPIC` makes sure the epic branch exists.
+3. If the epic has no child tickets, use the `assess` skill.
+
+## Loop
+
+1. `track.py ready EPIC` lists every open ticket with what to do now.
+2. Start lanes from the top of the list: `lane.py start TICKET deliver` for `deliver`, `lane.py start TICKET mature` for `mature`, and the lane named in brackets for `resume`. Delivery comes first because it unblocks others. Go on until `lane.py` says there is no room; it checks the machine, so there is no fixed number of lanes.
+3. `lane.py wait` in the background. It returns when a lane ends, or after a while with how long each lane has been quiet.
+4. Handle each lane that ended, then go back to 1.
+
+| The ticket is now | Do |
+| --- | --- |
+| `planned` or `merged` | Go on |
+| `maturing`, from a delivery lane | The plan had a gap. Start a maturing lane |
+| `needs-human` | Take its question to the person, below. Other lanes keep going |
+| `maturing` or `delivering`, and its lane stopped | Read what it said and start the same lane once more. If it stops again the same way, tell the person |
+
+If a lane has been quiet for 30 minutes, have a subagent read the end of its log. Stop it with `lane.py stop` only if it is stuck.
+
+## Questions for the person
+
+Give the ticket, the choice, both sides in a line or two, and your recommendation. Put their answer on the ticket with `track.py post TICKET ruling FILE`, which also puts the ticket back in the list. An answer that affects other tickets also goes on the epic as a `decision`.
+
+Bring them: a real scope or design question, a review still in disagreement after three rounds, no reviewer from another vendor, or a lane that fails twice. Settle the rest.
+
+## Finish
+
+When every ticket is merged:
+
+1. `epic.py sync EPIC`. If it reports a conflict, file a repair ticket as it says and return to the loop.
+2. Write the pull request text: what the epic ships, risks, migrations, how it was tested, and every decision that changed since the scope was approved. Then `epic.py pr EPIC FILE`.
+3. `epic.py checks EPIC` until it is green or failing. For a failure, have a subagent find the cause, file it with `track.py fix EPIC TITLE FILE`, and return to the loop: the repair gets the same reviews. After two failed repairs of the same check, ask the person.
+4. When it is green, give the person the link. **Gate 2: only they merge it.** Never merge it, enable auto-merge or push to the default branch.
+5. Once they have merged it, `epic.py close EPIC`.

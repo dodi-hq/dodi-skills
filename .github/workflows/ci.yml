@@ -22,52 +22,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # The skill-budget ratchet compares skill-budgets.json with the
-          # latest reachable dodi-dev-v* tag and with the origin/main and
-          # origin/epic/* merge-bases, so the checkout must carry full history,
-          # every tag and every origin branch.
+          # The version check compares with every release tag.
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
       - name: Tools
         run: |
-          set -euo pipefail
           command -v shellcheck >/dev/null || brew install shellcheck
           command -v claude >/dev/null || npm install -g @anthropic-ai/claude-code
       - run: bash scripts/validate-plugin-metadata.sh
-      - run: bash scripts/validate-phase-skills.sh
-      - run: bash scripts/validate-ticket-comment-templates.sh
-      - env:
-          # The PR's target branch is a ratchet base (the check also derives
-          # origin/main and origin/epic/* merge-bases itself); empty off a PR.
-          KPR_BUDGET_BASE_REF: ${{ github.base_ref && format('origin/{0}', github.base_ref) || '' }}
-        run: bash scripts/validate-skill-conformance.sh
+      - run: python3 scripts/validate-skills.py
+      - run: python3 scripts/check-retired-names.py .
+      - run: claude plugin validate dodi-dev
       - run: find dodi-dev scripts -name '*.sh' -not -path '*/tests/*' -print0 | xargs -0 shellcheck -S warning
-      # The Claude Code adapter: the engine's own manifest/module check and the
-      # adapter's `claude plugin test` cases. A missing or older CLI fails the
-      # job, never skips it.
-      - name: Claude Code adapter — claude plugin validate and test
-        run: |
-          set -euo pipefail
-          min="$(sed -n 's/^export const MIN_CLAUDE_CODE_VERSION = "\(.*\)"$/\1/p' dodi-dev/hooks/adapter/version.js)"
-          have="$(claude --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1)"
-          python3 -c 'import sys; v=lambda s: tuple(map(int, s.split("."))); sys.exit(0 if v(sys.argv[1]) >= v(sys.argv[2]) else 1)' "$have" "$min" \
-            || { echo "claude $have is below the adapter's minimum $min" >&2; exit 1; }
-          claude plugin validate dodi-dev
-          claude plugin test dodi-dev
-      # The script tests, light tier: every dodi-dev/scripts/tests file except
-      # the heavy tier's, in parallel.
-      - run: bash scripts/run-script-tests.sh --tier light --jobs 3
-
-  # The heavy script tests: test-read-gate-matrix.py and every test-tree-*.sh.
-  dev-skills-heavy:
-    needs: dev-skills
-    runs-on: macos-latest
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          fetch-tags: true
-          persist-credentials: false
-      - run: bash scripts/run-script-tests.sh --tier heavy --jobs 3
+      - run: bash scripts/run-tests.sh
