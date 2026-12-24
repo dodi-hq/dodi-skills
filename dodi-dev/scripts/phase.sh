@@ -149,8 +149,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-stored() { # <file> <field>
-  sed -n "s/^$2=//p" "$1" | head -n1
+stored() { # <record text> <field>
+  printf '%s\n' "$1" | sed -n "s/^$2=//p" | head -n1
 }
 
 cmd="${1:-}"
@@ -173,10 +173,12 @@ case "$cmd" in
     done
     home="$(state_home)"
     rec="$home/$key.rec"
-    if [[ -f "$rec" ]]; then
-      [[ -n "$epic" ]] || epic="$(stored "$rec" epic)"
-      [[ -n "$run" ]] || run="$(stored "$rec" run)"
-    fi
+    # Read the previous record once, and tolerate its removal: this read is
+    # outside the lock, so a concurrent prune may delete a stale record here.
+    prior=""
+    [[ ! -f "$rec" ]] || prior="$(cat "$rec" 2>/dev/null)" || prior=""
+    [[ -n "$epic" ]] || epic="$(stored "$prior" epic)"
+    [[ -n "$run" ]] || run="$(stored "$prior" run)"
     tmp="$(mktemp "$home/.tmp.XXXXXX")" || die "cannot write state home"
     {
       printf 'skill=%s\nphase=%s\nfile=%s\n' "$skill" "$phase" "$file_ref"
