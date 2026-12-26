@@ -1,71 +1,52 @@
 ---
 name: review
-description: Fresh-context code review for any completed change — post-implementation, pre-PR in the epic lane, or child PR — with a fix loop and, where the lane keeps one, a Frontier-tier final round. Use when a completed change needs review before a PR opens or while a child PR awaits coverage or renewal
+description: Use when a plan, a code change or a pull request needs an independent review for correctness, for fit with the epic's intent, or both
 ---
 
 # Review
 
-Fresh-context review with explicit correctness and coherence evidence. Child delivery follows [Child Review Contract](child-review-contract.md): early Capable feedback, then one combined hard Frontier final after tests and verification, before PR creation. Evidence reuse replaces repeated review of unchanged work.
+You did not write this work. Judge it from the artifacts and the code, not from what its author says about it. Read the code yourself and follow a claim to where it is true or false.
 
-## Contract
+For a ticket in this workflow, `${CLAUDE_PLUGIN_ROOT}/scripts/review.py TICKET plan|code` gives these rules to a fresh reviewer from another vendor and records the result. Use this skill directly for anything else.
 
-| Context | When | Reviewer reads | Context-specific checks |
-| --- | --- | --- | --- |
-| **post-implementation** | interactive: after `implement`, before `submit` | spec/plan, diff, project conventions | fast lane (no epic parent): one reviewer to clean, a Frontier final only on `risk:kernel` |
-| **pre-PR** | epic lane: implementation feedback before dedicated test completion | spec, plan, implementation diff | Capable feedback only; classify findings; demotion rules apply |
-| **child-final / child-PR** | completed code/tests before opening, or freshness/renewal after opening | full diff, Testing Contract, verification, epic intent/canon/siblings, current base | combined Frontier final before opening; after opening reuse identical coverage or renew at Frontier per `child-review-contract.md` |
+## What each kind checks
 
-## Standing rules
+**plan**: could a coder follow this without asking anyone anything?
+- Does it deliver everything the ticket asks, and nothing extra?
+- Do the files, interfaces and behavior it relies on exist as it says?
+- Are the steps in an order that works, with a way to tell each is done?
+- Do the tests cover the behavior that matters, including failure and edge cases?
+- Is any decision missing that would stop the coder or be guessed?
+- A plan headed `Design stage` has no steps or tests yet. Judge only its outcome, decisions and risks.
 
-These are the rules a compacted session must never lose.
+**code**: is this change right?
+- Does it do what the plan says, line by line?
+- Callers and users of what changed: does anything break?
+- Error handling, edge cases, concurrency, and data that already exists.
+- Permission checks, input at the boundaries, secrets.
+- Would the tests fail if the behavior broke? Were any weakened or skipped?
+- Are docs the change makes wrong updated?
 
-There is no frontmatter `model:` pin (retired in 0.19.0): the invoking session's own tier applies. A deliver lane runs this skill at its Standard router; an interactive post-implementation review runs at whatever the operator's session is. The caller chooses the context (post-implementation, pre-PR, or child-PR), the fix loop runs in-skill and capped, and the result is a clean report or an escalation to the caller. Every reviewer and fix-worker dispatch carries its own explicit pin.
+**coherence** (`plan-coherence`, `code-coherence`): does this still serve the epic? Correctness is already reviewed; do not repeat it.
+- Does it serve the goal in the epic's description, not only the ticket's words?
+- Does it fit the decisions on record and the other tickets, or undo one of them?
+- Does it add a second way to do something the system already does?
+- Has the scope quietly grown or shrunk?
 
-### Epic Lane Rules
+**combined** (`plan-combined`, `code-combined`): both of the above in one pass.
 
-- Reviewers start from fresh artifacts and actual diffs; no success by silence.
-- Implementation and fix-worker tiers are unchanged; routine choices within approved task boundaries do not demote.
-- Contract defects demote per `state-transitions.md`; implementation/test bugs are fixed in-lane.
-- A production-code verification fix receives a fresh reviewer at `deliver-step.sh seat early-review` reading the fix delta and its affected callers, followed by rerun checks. Before the combined final this is feedback; after it the fix also invalidates approval and requires hard Frontier renewal (`seat renewal`). No extra automatic pair is introduced.
-- Unchanged coverage needs the live check (`review-step.sh coverage`'s `reuse`), the original complete report, CI evidence and an explicit reuse record; a SHA-only clean pass is insufficient. The merge slot's recheck is `epic-step.sh merge`'s. Preserve branch sync, adoption evidence, serial merge ownership and human gates.
-- Record actual review rounds and executor provenance, plus reuse evidence separately; do not inflate round counts with deterministic coverage checks.
+## Findings
 
-### Evidence rules
+Ask for changes only for something that would cause wrong behavior, a blocked coder, a broken contract, a security hole, missing coverage of important behavior, or drift from the epic. For each: where it is, what goes wrong and in which case, and what would settle it.
 
-Catch attribution, native executor evidence and the gate ledger live in `evidence-and-ledger.md` (§ Catch Attribution, § Native Executor Evidence, § Gate Ledger). Read it before posting any round's evidence.
+Everything else is a suggestion. List at most three, marked as suggestions. They never hold up the work.
 
-### Native Executor Evidence
+If an earlier review asked for changes, check those are settled first. Do not reopen what an earlier round accepted unless the new change broke it. If the author explained why they disagree, weigh the argument.
 
-In `evidence-and-ledger.md` § Native Executor Evidence; this heading keeps citations of `SKILL.md` § Native Executor Evidence resolving.
+Report every blocking finding now rather than one per round. If the work is good, say so in one line.
 
-### Don't Skip This
+## Answer
 
-"Tests pass" is not a review. Tests verify behavior; review verifies intent, quality, and risk.
+Keep it short. End with exactly one line:
 
-## Mode table
-
-Pick the invocation mode, then read its file.
-
-| Mode | Read | Also required |
-| --- | --- | --- |
-| post-implementation | [mode-post-implementation.md](mode-post-implementation.md) | [review-prompt.md](review-prompt.md), [evidence-and-ledger.md](evidence-and-ledger.md) when posting evidence |
-| pre-PR | [mode-pre-pr.md](mode-pre-pr.md) | [review-prompt.md](review-prompt.md), [evidence-and-ledger.md](evidence-and-ledger.md) when posting evidence |
-| child-final (before opening) | [mode-child-final.md](mode-child-final.md) | [child-review-contract.md](child-review-contract.md), [child-pr-integration-prompt.md](child-pr-integration-prompt.md), [coherence-reviewer-prompt.md](../epic-orchestrator/coherence-reviewer-prompt.md), [evidence-and-ledger.md](evidence-and-ledger.md) |
-| child-PR (coverage and renewal) | [mode-child-pr.md](mode-child-pr.md) | [child-review-contract.md](child-review-contract.md), [child-pr-integration-prompt.md](child-pr-integration-prompt.md), [coherence-reviewer-prompt.md](../epic-orchestrator/coherence-reviewer-prompt.md), [evidence-and-ledger.md](evidence-and-ledger.md) |
-
-## What to Check
-
-| Category | What to Look For |
-|----------|------------------|
-| **Spec compliance** | Does the code implement what was specified? Nothing missing, nothing extra |
-| **Code quality** | Clean, idiomatic, follows project conventions (CLAUDE.md / AGENTS.md, style guides) |
-| **Security** | Injection, auth bypass, data leaks, OWASP top 10 |
-| **Regression risk** | Does this change break assumptions in callers/consumers? |
-| **Error handling** | Silent failures, swallowed exceptions, missing edge cases |
-| **API contracts** | If touching APIs — are request/response shapes backwards-compatible? |
-| **Documentation** | Docs, README, and config samples updated when behavior changes |
-| **Operational concerns** | Logging, error surfacing, flags, rollout/rollback |
-
-## Without the adapter
-
-This is a mode router: it needs no `phase.sh` call and gets no injected brief, and it is short enough to survive compaction whole. Pick the file from the mode table above, and re-read the router, and the mode file for the current invocation, after a compaction.
+`VERDICT: APPROVED` or `VERDICT: CHANGES`

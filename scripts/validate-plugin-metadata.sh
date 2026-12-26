@@ -44,17 +44,7 @@ CONDITIONAL['dot-dir'] = re.compile(r'\.' + D + r'(?!\w|-skills|-dev)')
 # to these files by hand, and update the counts deliberately whenever a
 # fallback site is added, removed or moved.
 ALLOWLIST = {
-    'DOCTRINE.md': {'dot-dir': 2},
-    'dodi-dev/scripts/hook-require-model-pin.sh': {'ALLOW_UNPINNED': 2},
     'dodi-dev/scripts/hook-gate2-guard.sh': {'GATE2_REPOS': 2},
-    'dodi-dev/scripts/clean-park.py': {'CLEAN_PARK_HOME': 1, 'marker': 1, 'dot-dir': 2},
-    'dodi-dev/scripts/tests/test-hooks-payload.sh': {'ALLOW_UNPINNED': 9, 'GATE2_REPOS': 11},
-    'dodi-dev/scripts/manifest-append.sh': {'dot-dir': 2},
-    'dodi-dev/scripts/tests/test-manifest-append.sh': {'dot-dir': 6},
-    'dodi-dev/scripts/tests/test-read-gate-matrix.py': {'dot-dir': 1},
-    'dodi-dev/scripts/tests/test-clean-park.py': {'CLEAN_PARK_HOME': 5, 'marker': 2, 'dot-dir': 5},
-    'dodi-dev/skills/epic-orchestrator/clean-park.md': {'CLEAN_PARK_HOME': 1, 'dot-dir': 1},
-    'dodi-dev/skills/epic-orchestrator/execution-model.md': {'dot-dir': 1},
 }
 
 EXCLUDED_DIRS = {'docs', 'dodi-dev/worktrees'}
