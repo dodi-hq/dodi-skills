@@ -14,7 +14,7 @@ Scripts are in `${CLAUDE_PLUGIN_ROOT}/scripts/`. Trust their answers and do not 
 ## Start or resume
 
 1. `track.py claim EPIC`. If another machine drives it, ask the person before using `--take-over`.
-2. `epic.py start EPIC` makes sure the epic branch exists.
+2. `epic.py start EPIC` makes sure the epic branch and its folder, `../<repo>-epic-EPIC`, exist. Work from that folder, never from the main checkout, and change nothing in it: it follows the branch as tickets land.
 3. If the epic has no child tickets, use the `assess` skill.
 
 ## Loop
@@ -47,4 +47,4 @@ When every ticket is merged:
 2. Write the pull request text: what the epic ships, risks, migrations, how it was tested, and every decision that changed since the scope was approved. Then `epic.py pr EPIC FILE`.
 3. `epic.py checks EPIC` until it is green or failing. For a failure, have a subagent find the cause, file it with `track.py fix EPIC TITLE COMPLEXITY FILE`, rated with the table in the `assess` skill, and return to the loop: the repair gets the same reviews. After two failed repairs of the same check, ask the person.
 4. When it is green, give the person the link. **Gate 2: only they merge it.** Never merge it, enable auto-merge or push to the default branch.
-5. Once they have merged it, `epic.py close EPIC`.
+5. Once they have merged it, run `epic.py close EPIC` from the main checkout. It removes the epic's folder.

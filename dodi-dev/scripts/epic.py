@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """An epic's branch and its pull request to the default branch.
 
-  epic.py start EPIC              create origin's epic/<id> from the default branch, if it is not there
+  epic.py start EPIC              create origin's epic/<id> from the default branch and its folder,
+                                  ../<repo>-epic-<EPIC>, if they are not there; prints both
   epic.py sync EPIC               merge the default branch into the epic branch
   epic.py pr EPIC BODY_FILE       open the pull request, once every ticket is merged and the branch is in sync
   epic.py checks EPIC             wait for the pull request's CI. Exit 0 green, 1 failing, 10 still running
-  epic.py close EPIC              after the person merged it: mark the epic done and delete its branch
+  epic.py close EPIC              after the person merged it: mark the epic done, delete its branch and remove its folder
 
 Run it anywhere in the repository. It never merges the pull request: only the person does.
 """
@@ -15,9 +16,46 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import track  # noqa: E402
-from common import (Lock, Stop, default_branch, fetch, git, is_ancestor, lane_worktree, main, main_checkout, patience,  # noqa: E402
-                    home, read_json, ticket_id, write_json)
+from common import (Lock, Stop, default_branch, fetch, folder, follow, git, home, in_use, is_ancestor, main,  # noqa: E402
+                    main_checkout, own_worktree, patience, read_json, ticket_id, write_json)
 from land import gh, latest_pr, open_pr  # noqa: E402
+
+
+def open_folder(repo, epic, branch):
+    """The epic's own worktree, made or reused, and level with origin when nothing in it is in the way."""
+    path = folder(repo, epic, "epic")
+    if not own_worktree(path, repo, branch):
+        git("worktree", "prune", cwd=repo)
+        here = git("rev-parse", "--verify", "--quiet", "refs/heads/" + branch, cwd=repo, ok=None)
+        new = [path, branch] if here else ["--track", "-b", branch, path, "origin/" + branch]
+        git("worktree", "add", "--quiet", *new, cwd=repo)
+    print("folder: " + path)
+    left = follow(repo, epic, branch)
+    if left:
+        print(left)
+
+
+def close_folder(repo, epic, branch, tip):
+    """Remove the epic's folder and local branch; tip is the last commit origin had. False when the folder has to stay."""
+    path = folder(repo, epic, "epic")
+    if not os.path.isdir(path):
+        return True
+    why = in_use(path, repo, branch)
+    if why:
+        pass
+    elif os.path.commonpath([os.path.realpath(os.getcwd()), path]) == path:
+        why = "you are in it; run this again from %s" % repo
+    elif git("merge-base", "--is-ancestor", "HEAD", tip, cwd=path, ok=None, raw=True).returncode:  # or tip is unknown here
+        why = "it has commits that are not on origin"
+    else:
+        p = git("worktree", "remove", path, cwd=repo, ok=None, raw=True)
+        why = p.stderr.strip()[-300:] if p.returncode else ""
+    if why:
+        print("%s and %s kept: %s" % (path, branch, why))
+        return False
+    git("branch", "-D", branch, cwd=repo)
+    print("removed " + path)
+    return True
 
 
 def sync(repo, epic, branch, base):
@@ -26,8 +64,8 @@ def sync(repo, epic, branch, base):
         if is_ancestor(upstream, tip, repo):
             print("already in sync with %s" % base)
             return 0
-        tree = lane_worktree(repo, epic, "sync")
-        if os.path.exists(tree):
+        tree = folder(repo, epic, "sync")
+        if own_worktree(tree, repo, ""):  # left by a sync that died
             git("worktree", "remove", "--force", tree, cwd=repo)
         git("worktree", "add", "--quiet", "--detach", tree, tip, cwd=repo)
         try:
@@ -40,7 +78,11 @@ def sync(repo, epic, branch, base):
             git("push", "--quiet", "origin", "HEAD:refs/heads/" + branch, cwd=tree)
         finally:
             git("worktree", "remove", "--force", tree, cwd=repo)
+        fetch(repo, branch)
+        left = follow(repo, epic, branch)
     print("merged %s into %s" % (base, branch))
+    if left:
+        print(left)
     return 0
 
 
@@ -121,7 +163,9 @@ def run(argv):
         unmerged(repo, epic, branch, base)
         if not fetch(repo, branch):
             git("push", "--quiet", "origin", "%s:refs/heads/%s" % (fetch(repo, base), branch), cwd=repo)
+            fetch(repo, branch)
         print(branch)
+        open_folder(repo, epic, branch)
         return 0
     if cmd == "sync":
         unmerged(repo, epic, branch, base)
@@ -145,7 +189,9 @@ def run(argv):
     if not pr["merged_at"]:
         raise Stop("%s is not merged; only the person merges it" % pr["html_url"])
     track.set_stage(epic, "merged")
-    if fetch(repo, branch) == pr["head"]["sha"]:  # nothing landed after the merge
+    tip = fetch(repo, branch)
+    gone = close_folder(repo, epic, branch, tip or pr["head"]["sha"])
+    if gone and tip == pr["head"]["sha"]:  # nothing landed after the merge
         git("push", "--quiet", "origin", "--delete", branch, cwd=repo)
     print("%s is done" % epic)
     return 0

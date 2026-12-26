@@ -26,6 +26,18 @@ DodiHome's development workflow for Claude Code, Codex and Grok Build. You appro
   {"ci": "npm run ci:affected -- --base {base}"}
   ```
 
+## Folders
+
+The main checkout stays on the default branch. Every other branch gets its own worktree beside it, named after its ticket:
+
+| Folder | Holds |
+| --- | --- |
+| `../<repo>-epic-DOD-1` | The epic's branch, updated as each ticket lands. `epic.py close` removes it |
+| `../<repo>-DOD-2` | A ticket being delivered |
+| `../<repo>-mature-DOD-2` | A ticket being matured |
+
+A folder with uncommitted changes, or commits that are not on origin, is never updated or removed.
+
 ## Settings
 
 | Setting | Meaning |

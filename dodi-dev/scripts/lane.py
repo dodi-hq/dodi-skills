@@ -9,8 +9,8 @@
 
 start refuses when the machine is busy or Claude is at its usage limit. It first lets the last lane settle, up
 to a minute.
-Lanes work in ../<repo>-lanes/. A lane's own branch and worktree go once its ticket has landed; unfinished
-work is never deleted.
+A delivery lane works in ../<repo>-<TICKET>, a maturing lane in ../<repo>-mature-<TICKET>. A lane's own branch
+and worktree go once its ticket has landed; unfinished work is never deleted.
 """
 import json
 import os
@@ -23,8 +23,8 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import models  # noqa: E402
 import track  # noqa: E402
-from common import (RATE_LIMIT, ROOT, Lock, Stop, alive_lane, dirty, end_jobs, fetch, git, holds, home, is_ancestor, lane_live, lane_worktree, main,  # noqa: E402
-                    main_checkout, note_rate_limit, patience, rate_limited, read_json, settings, ticket_id, write_json)
+from common import (RATE_LIMIT, ROOT, Lock, Stop, alive_lane, dirty, end_jobs, fetch, folder, git, holds, home, is_ancestor, lane_live, main,  # noqa: E402
+                    main_checkout, note_rate_limit, own_worktree, patience, rate_limited, read_json, settings, ticket_id, write_json)
 from review import base_of  # noqa: E402
 
 
@@ -68,19 +68,20 @@ def settle():
 
 def worktree(repo, item, ticket, lane):
     """The lane's worktree; an interrupted lane's is picked up as it was left."""
-    path, (_, tip), branch = lane_worktree(repo, ticket, lane), base_of(item, repo), "ticket/" + ticket.lower()
+    path, (_, tip), branch = folder(repo, ticket, "mature" if lane == "mature" else ""), base_of(item, repo), "ticket/" + ticket.lower()
+    there = own_worktree(path, repo, "" if lane == "mature" else branch)
     pushed = fetch(repo, branch) if lane == "deliver" else None
     here = git("rev-parse", "--verify", "--quiet", "refs/heads/" + branch, cwd=repo, ok=None)
     if pushed and here and not holds(repo, branch, pushed):  # another machine went on with it
-        busy = os.path.isdir(path) and dirty(path)
+        busy = there and dirty(path)
         if busy or not is_ancestor(here, pushed, repo):
             raise Stop("%s has work here and other work on origin; the two must be merged by hand first" % branch)
-        if os.path.isdir(path):
+        if there:
             git("merge", "--quiet", "--ff-only", pushed, cwd=path)
         else:
             git("worktree", "prune", cwd=repo)
             git("branch", "--force", branch, pushed, cwd=repo)
-    if os.path.isdir(path):
+    if there:
         if lane == "mature":
             git("checkout", "--quiet", "--detach", tip, cwd=path)
         return path
