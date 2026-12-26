@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ci  # noqa: E402
 import review  # noqa: E402
 import track  # noqa: E402
-from common import (Lock, Stop, default_branch, dirty, fetch, git, holds, home, is_ancestor, main, main_checkout, patch_id,  # noqa: E402
+from common import (Lock, Stop, default_branch, dirty, fetch, follow, git, holds, home, is_ancestor, main, main_checkout, patch_id,  # noqa: E402
                     write_json)
 
 
@@ -104,7 +104,10 @@ def run(argv):
                 raise Stop("the push did not reach %s; run land.py again" % target, 2)
         track.set_stage(ticket, "merged")
         write_json(home("landed", ticket + ".json"), {"head": head, "commit": landed, "target": target})
+        left = follow(repo, item["parent"]["identifier"], target) if item["parent"] else None
     print("landed %s on %s as %s" % (ticket, target, landed[:12]))
+    if left:
+        print(left)
     return 0
 
 

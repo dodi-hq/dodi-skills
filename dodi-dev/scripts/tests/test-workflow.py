@@ -462,6 +462,63 @@ class Epic(Base):
         self.do("epic", "close", "DOD-1")
         self.assertEqual(self.git("ls-remote", "origin", "epic/dod-1"), "")
 
+    def landed(self, ticket, name):
+        path = self.tree(ticket, name=name)
+        self.do("review", ticket, "code", cwd=path)
+        self.do("ci", "--", "true", cwd=path)
+        return self.do("land", cwd=path)
+
+    def merged_by_the_person(self):
+        head = self.git("ls-remote", "origin", "epic/dod-1").split()[0]
+        self.write("fake/pr", json.dumps([{"number": 1, "html_url": "u", "merged_at": "2026-01-01", "head": {"sha": head}}]))
+
+    def test_the_epic_folder_follows_the_branch(self):
+        self.epic(("a",), ("b",))
+        path = self.path("app-epic-DOD-1")
+        self.assertEqual(self.git("branch", "--show-current", cwd=path), "epic/dod-1")
+        self.assertIn("folder: " + path, self.do("epic", "start", "DOD-1", cwd=path))  # reused, from inside it
+        self.assertNotIn("not updated", self.landed("DOD-2", "b.txt"))
+        self.assertTrue(os.path.exists(path + "/b.txt"))
+        self.write("app/m.txt", "main moved\n")
+        self.commit(self.repo, "main moved")
+        self.git("push", "-q", "origin", "HEAD:main")
+        self.do("epic", "sync", "DOD-1", cwd=path)
+        self.assertTrue(os.path.exists(path + "/m.txt"))
+        self.assertFalse(os.path.exists(self.path("app-sync-DOD-1")))
+        self.write("app-epic-DOD-1/mine.txt", "mine\n")
+        self.assertIn("uncommitted changes", self.landed("DOD-3", "c.txt"))  # it landed all the same
+        self.assertFalse(os.path.exists(path + "/c.txt"))
+        self.assertEqual(open(path + "/mine.txt").read(), "mine\n")
+        os.remove(path + "/mine.txt")
+        self.do("epic", "start", "DOD-1")
+        self.assertTrue(os.path.exists(path + "/c.txt"))
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual(self.git("branch", "--show-current"), "main")
+
+    def test_close_removes_only_a_finished_folder(self):
+        self.epic()
+        path = self.path("app-epic-DOD-1")
+        self.merged_by_the_person()
+        self.assertIn("you are in it", self.do("epic", "close", "DOD-1", cwd=path))
+        self.assertTrue(os.path.exists(path))
+        self.write("app-epic-DOD-1/mine.txt", "mine\n")
+        self.assertIn("uncommitted changes", self.do("epic", "close", "DOD-1"))
+        self.commit(path, "mine")
+        self.assertIn("not on origin", self.do("epic", "close", "DOD-1"))
+        self.assertEqual(self.git("log", "-1", "--format=%s", "epic/dod-1"), "mine")
+        self.git("reset", "-q", "--hard", "HEAD~1", cwd=path)
+        self.git("push", "-q", "origin", "--delete", "epic/dod-1")  # as GitHub can do after a merge
+        self.assertIn("removed " + path, self.do("epic", "close", "DOD-1"))
+        self.assertFalse(os.path.exists(path))
+        self.assertEqual(self.git("branch", "--list", "epic/*"), "")
+
+    def test_a_folder_in_the_way_is_refused(self):
+        self.epic(approve=False)
+        self.do("track", "approve", "DOD-1")
+        self.write("app-epic-DOD-1/notes.txt", "mine\n")
+        self.assertIn("in the way", self.do("epic", "start", "DOD-1", code=1))
+        self.assertEqual(os.listdir(self.path("app-epic-DOD-1")), ["notes.txt"])
+
     def test_a_sync_conflict_is_repaired_by_a_ticket(self):
         self.epic(("a",))
         path = self.tree("DOD-2", name="a.txt", text="epic\n")
@@ -518,11 +575,11 @@ class Lanes(Base):
         self.lane("start", "DOD-2", "mature")
         self.assertIn("ticket is planned", self.lane("wait", "DOD-1"))
         self.assertIn("no lane is running", self.lane("wait", "DOD-1"))
-        self.assertFalse(os.path.exists(self.path("app-lanes/dod-2-mature")))
+        self.assertFalse(os.path.exists(self.path("app-mature-DOD-2")))
         self.session('echo new >n.txt; git add -A; git commit -qm w; "$S/review.py" DOD-2 code >&2; "$S/ci.py" -- true >&2; "$S/land.py" >&2')
         self.lane("start", "DOD-2", "deliver")
         self.assertIn("branch and worktree removed", self.lane("wait", "DOD-1"))
-        self.assertFalse(os.path.exists(self.path("app-lanes/dod-2-deliver")))
+        self.assertFalse(os.path.exists(self.path("app-DOD-2")))
         self.assertEqual(self.git("branch", "--list", "ticket/*"), "")
         self.assertIn("--permission-mode auto", self.calls())
 
@@ -532,9 +589,34 @@ class Lanes(Base):
         self.session('echo half >h.txt; exit 3')
         self.lane("start", "DOD-2", "deliver")
         self.assertIn("exit 3", self.lane("wait", "DOD-1"))
-        self.assertTrue(os.path.exists(self.path("app-lanes/dod-2-deliver/h.txt")))
+        self.assertTrue(os.path.exists(self.path("app-DOD-2/h.txt")))
         self.assertRegex(self.do("track", "ready", "DOD-1"), r"resume +DOD-2 .*deliver")
         self.session('test -f h.txt')
+        self.lane("start", "DOD-2", "deliver")
+        self.assertIn("exit 0", self.lane("wait", "DOD-1"))
+
+    def test_a_lane_never_takes_over_anothers_folder(self):
+        self.epic(("a",))
+        self.planned("DOD-2")
+        for lane, path in (("deliver", self.path("app-DOD-2")), ("mature", self.path("app-mature-DOD-2"))):
+            self.git("worktree", "add", "-q", "-b", "mine/" + lane, path, "origin/main")
+            self.write(path + "/mine.txt", "mine\n")
+            self.do("track", "stage", "DOD-2", "planned" if lane == "deliver" else "maturing")
+            self.assertIn("in the way", self.lane("start", "DOD-2", lane, code=1))
+            self.assertEqual(self.git("branch", "--show-current", cwd=path), "mine/" + lane)
+            self.assertTrue(os.path.exists(path + "/mine.txt"))
+
+    def test_a_lane_stopped_in_a_rebase_is_picked_up(self):
+        self.epic(("a",))
+        self.planned("DOD-2")
+        path = self.path("app-DOD-2")
+        self.git("worktree", "add", "-q", "--no-track", "-b", "ticket/dod-2", path, "origin/epic/dod-1")
+        self.write("app-DOD-2/a.txt", "ticket\n")
+        self.commit(path, "ticket")
+        self.write("app/a.txt", "main\n")
+        self.commit(self.repo, "main")
+        self.git("rebase", "-q", "main", cwd=path, code=1)
+        self.session("git status | grep -q rebase")
         self.lane("start", "DOD-2", "deliver")
         self.assertIn("exit 0", self.lane("wait", "DOD-1"))
 

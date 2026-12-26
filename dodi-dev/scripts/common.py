@@ -156,8 +156,51 @@ def holds(cwd, branch, pushed):
     return is_ancestor(pushed, ref, cwd) or pushed in git("reflog", "show", "--format=%H", ref, cwd=cwd).splitlines()
 
 
-def lane_worktree(repo, ticket, lane):
-    return os.path.join(os.path.dirname(repo), "%s-lanes" % os.path.basename(repo), "%s-%s" % (ticket.lower(), lane))
+def folder(repo, ticket, kind=""):
+    """Where a branch's worktree goes: beside the main checkout, named after its ticket. kind: epic, mature or sync."""
+    return "-".join([repo] + ([kind] if kind else []) + [ticket])
+
+
+def checked_out(path, repo):
+    """The branch the repository has in this worktree, '' when none; None when path is not one of its worktrees."""
+    if "worktree " + path not in git("worktree", "list", "--porcelain", cwd=repo).splitlines():
+        return None
+    for state in ("rebase-merge", "rebase-apply"):  # git shows no branch while a rebase is stopped
+        head = os.path.join(path, git("rev-parse", "--git-path", state + "/head-name", cwd=path))
+        if os.path.exists(head):
+            with open(head) as f:
+                return f.read().strip().replace("refs/heads/", "", 1)
+    return git("branch", "--show-current", cwd=path)
+
+
+def own_worktree(path, repo, branch):
+    """Whether path is there to be reused. Anything else in its place is somebody's work, so it is refused."""
+    if not os.path.lexists(path):
+        return False
+    found = checked_out(path, repo) if os.path.isdir(path) else None
+    if found != branch:
+        what = "not a worktree of this repository" if found is None else "on " + (found or "no branch")
+        raise Stop("%s is in the way: it is %s, not on %s. Move it, or ask the person" % (path, what, branch or "no branch"))
+    return True
+
+
+def in_use(path, repo, branch):
+    """Why the scripts must leave this epic folder as it is, or None."""
+    if checked_out(path, repo) != branch or git("branch", "--show-current", cwd=path) != branch:
+        return "it is not on %s, or a rebase is in progress" % branch
+    return "it has uncommitted changes" if dirty(path) else None
+
+
+def follow(repo, epic, branch):
+    """Bring the epic's folder up to origin's branch. Returns why it was left alone, or None."""
+    path = folder(repo, epic, "epic")
+    if not os.path.isdir(path):
+        return None
+    why = in_use(path, repo, branch)
+    if why:
+        return "%s was not updated: %s" % (path, why)
+    p = git("merge", "--quiet", "--ff-only", "refs/remotes/origin/" + branch, cwd=path, ok=None, raw=True)
+    return "%s was not updated: %s" % (path, (p.stderr or p.stdout).strip()[-300:]) if p.returncode else None
 
 
 # ---- Linear -------------------------------------------------------------
