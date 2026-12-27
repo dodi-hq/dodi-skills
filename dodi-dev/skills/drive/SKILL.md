@@ -13,7 +13,8 @@ Scripts are in `${CLAUDE_PLUGIN_ROOT}/scripts/`. Trust their answers and do not 
 
 ## Start or resume
 
-1. `track.py claim EPIC`. If another machine drives it, ask the person before using `--take-over`.
+1. `track.py claim EPIC`, from the repository the epic changes, not from the plugin's folder. Check that the repository it prints is the right one. If another machine drives it, ask the person before using `--take-over`.
+   - If it refuses because this is the wrong repository, tell the person and offer to set it up and carry on now. On their yes, go to the folder it names, or clone the repository beside this one if it names none, and start again from there.
 2. `epic.py start EPIC` makes sure the epic branch and its folder, `../<repo>-epic-EPIC`, exist. Work from that folder, never from the main checkout, and change nothing in it: it follows the branch as tickets land.
 3. If the epic has no child tickets, use the `assess` skill.
 

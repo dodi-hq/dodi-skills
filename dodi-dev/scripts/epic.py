@@ -155,6 +155,7 @@ def run(argv):
         print(__doc__)
         return 0 if argv[:1] in (["-h"], ["--help"]) else 2
     cmd, epic = argv[0], ticket_id(argv[1])
+    track.same_repository(epic, track.comments(epic))
     repo = main_checkout()
     branch, base = "epic/" + epic.lower(), default_branch(repo)
     if cmd == "start":

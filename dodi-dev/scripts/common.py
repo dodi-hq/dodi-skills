@@ -116,6 +116,12 @@ def main_checkout(cwd=None):
     return first[len("worktree "):]
 
 
+def repository(cwd=None):
+    """owner/name of origin, however its address is written."""
+    url = re.sub(r"(\.git)?/*$", "", git("remote", "get-url", "origin", cwd=cwd))
+    return "/".join(re.split(r"[/:]", url)[-2:]).lower()
+
+
 def default_branch(repo):
     p = git("symbolic-ref", "--short", "refs/remotes/origin/HEAD", cwd=repo, ok=None, raw=True)
     if p.returncode == 0:
