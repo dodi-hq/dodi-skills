@@ -32,8 +32,11 @@ class Stop(Exception):
 
 
 def main(run):
+    argv = sys.argv[1:]
+    if argv[1:2] in (["-h"], ["--help"]) and argv[0] != "--":  # "ci.py -- COMMAND" passes its own
+        argv = ["--help"]
     try:
-        sys.exit(run(sys.argv[1:]) or 0)
+        sys.exit(run(argv) or 0)
     except Stop as e:
         print("%s: %s" % (os.path.basename(sys.argv[0]), e), file=sys.stderr)
         sys.exit(e.code)

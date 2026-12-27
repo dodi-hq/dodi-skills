@@ -137,6 +137,28 @@ class Base(unittest.TestCase):
         return path
 
 
+class Help(Base):
+    def test_help_after_a_command_reaches_nothing(self):
+        env = dict(self.env, DODI_LINEAR_URL="http://127.0.0.1:9")
+        commands = {"track.py": ("create", "approve", "ready", "epics", "unblocks", "brief", "get", "post", "stage", "rate", "fix", "claim"),
+                    "epic.py": ("start", "sync", "pr", "checks", "close"), "lane.py": ("start", "wait", "list", "capacity", "stop"),
+                    "models.py": ("pick", "write")}
+        for script, names in commands.items():
+            for command in names:
+                for flag in ("--help", "-h"):
+                    with self.subTest(script=script, command=command, flag=flag):
+                        p = subprocess.run([sys.executable, os.path.join(SCRIPTS, script), command, flag], cwd=self.dir, env=env,
+                                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+                        self.assertEqual((p.returncode, p.stderr), (0, ""))
+                        self.assertIn("  %s %s" % (script, command), p.stdout)
+
+    def test_ci_passes_help_to_the_command_it_runs(self):
+        p = subprocess.run([sys.executable, os.path.join(SCRIPTS, "ci.py"), "--", "--help"], cwd=self.dir, env=self.env,
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(p.returncode, 0)  # it went on to look for the repository
+        self.assertNotIn("ci.py -- COMMAND", p.stdout)
+
+
 class Filing(Base):
     def test_program_epics_children_and_links(self):
         file = self.outline(project={"name": "Rewrite", "summary": "s", "content": "c"}, issues=[
