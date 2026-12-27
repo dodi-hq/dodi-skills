@@ -16,6 +16,7 @@ For a ticket in this workflow, `${CLAUDE_PLUGIN_ROOT}/scripts/review.py TICKET p
 - Do the files, interfaces and behavior it relies on exist as it says?
 - Are the steps in an order that works, with a way to tell each is done?
 - Do the tests cover the behavior that matters, including failure and edge cases?
+- Does the plan name unit, integration and E2E tests, each with what it covers or a good reason to leave it out? A change to what people see or click needs an E2E test or a reason it cannot have one. A missing test setup is not a reason. Ask for changes otherwise.
 - Would each "done when" hold for someone using the product the way they really use it, not only for a direct call?
 - Is any check left to a person without naming the step an agent cannot do? Ask for changes.
 - Is any decision missing that would stop the coder or be guessed?
@@ -26,7 +27,7 @@ For a ticket in this workflow, `${CLAUDE_PLUGIN_ROOT}/scripts/review.py TICKET p
 - Callers and users of what changed: does anything break?
 - Error handling, edge cases, concurrency, and data that already exists.
 - Permission checks, input at the boundaries, secrets.
-- Would the tests fail if the behavior broke? Were any weakened or skipped?
+- Is every test the plan names there? Would the tests fail if the behavior broke? Were any weakened or skipped?
 - Are docs the change makes wrong updated?
 
 **coherence** (`plan-coherence`, `code-coherence`): does this still serve the epic? Correctness is already reviewed; do not repeat it.
