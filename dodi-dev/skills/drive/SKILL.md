@@ -37,14 +37,17 @@ If a lane has been quiet for 30 minutes, have a subagent read the end of its log
 
 Give the ticket, the choice, both sides in a line or two, and your recommendation. Put their answer on the ticket with `track.py post TICKET ruling FILE`, which also puts the ticket back in the list. An answer that affects other tickets also goes on the epic as a `decision`.
 
-Bring them: a real scope or design question, a review still in disagreement after three rounds, no reviewer from another vendor, or a lane that fails twice. Settle the rest.
+Bring them: a real scope or design question, a review still in disagreement after three rounds, no reviewer from another vendor, a lane that fails twice, or a step only a person can do. Settle the rest.
+
+Work is not a question. Do not hand a check to the person because a ticket or the epic does: have an agent do it, and bring only the step it cannot do, all such steps at once.
 
 ## Finish
 
 When every ticket is merged:
 
 1. `epic.py sync EPIC`. If it reports a conflict, file a repair ticket as it says and return to the loop.
-2. Write the pull request text: what the epic ships, risks, migrations, how it was tested, and every decision that changed since the scope was approved. Then `epic.py pr EPIC FILE`.
-3. `epic.py checks EPIC` until it is green or failing. For a failure, have a subagent find the cause, file it with `track.py fix EPIC TITLE COMPLEXITY FILE`, rated with the table in the `assess` skill, and return to the loop: the repair gets the same reviews. After two failed repairs of the same check, ask the person.
-4. When it is green, give the person the link. **Gate 2: only they merge it.** Never merge it, enable auto-merge or push to the default branch.
-5. Once they have merged it, run `epic.py close EPIC` from the main checkout. It removes the epic's folder.
+2. Have subagents run every check the plans list that is not automated, on the epic branch. File what fails as a repair, as in step 4.
+3. Write the pull request text: what the epic ships, risks, migrations, how it was tested and what was seen, and every decision that changed since the scope was approved. Then `epic.py pr EPIC FILE`.
+4. `epic.py checks EPIC` until it is green or failing. For a failure, have a subagent find the cause, file it with `track.py fix EPIC TITLE COMPLEXITY FILE`, rated with the table in the `assess` skill, and return to the loop: the repair gets the same reviews. After two failed repairs of the same check, ask the person.
+5. When it is green, give the person the link. **Gate 2: only they merge it.** Never merge it, enable auto-merge or push to the default branch.
+6. Once they have merged it, run `epic.py close EPIC` from the main checkout. It removes the epic's folder.

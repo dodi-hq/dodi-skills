@@ -36,12 +36,14 @@ Each epic's description is what every later session works from, so make it stand
 - **In scope** and **out of scope.**
 - **Decisions made**, with the reason for each.
 - **Assumptions**, each marked ⚠, that approval would accept.
+- **What checking it needs**, such as test accounts, access or data. Look for what exists. If something is missing, make setting it up part of the epic.
+- **Work for a person**, only if there is any. Mark each item ⚠ and say why an agent cannot do it. Risk is a reason to test more, not a reason to give the test to a person.
 
 Rate each epic's complexity as `assess` describes.
 
 ## Gate 1: the scope
 
-Show the person the goal, scope, decisions and ⚠ assumptions in a few lines each, with the links. Ask whether they approve.
+Show the person the goal, scope, decisions and every ⚠ item in a few lines each, with the links. Ask for anything only they can provide now, so the work does not stop for it later. Ask whether they approve.
 
 - For a program, ask for the program's scope and its simple epics together. Each other epic is approved when its turn comes.
 - Only their own words approve scope. Then run `track.py approve EPIC...`. Never infer approval, and never approve on another session's word.
