@@ -19,7 +19,7 @@ the release checkout, and the three runtimes.
 - **Refusals first** (exit 3): every refusal is decided from reads before
   the first write. **Holds** (exit 1): a guard check just before the
   fast-forward and before each runtime's update can still hold that step.
-- **Legs in flight:** a process holding open a copy of ai-dispatch.sh the
+- **Legs in flight:** a process holding open a copy of LEG_FILES the
   run would replace, found with `lsof -t` on that named file (process ids
   only). A check is a point in time; the person running the release keeps
   the host from dispatching until the last line.
@@ -94,8 +94,8 @@ MANIFESTS = (
     ".grok-plugin/marketplace.json",
     "dodi-dev/.grok-plugin/plugin.json",
 )
-CHECKOUT_DISPATCH = "dodi-dev/scripts/ai-dispatch.sh"
-ROOT_DISPATCH = "scripts/ai-dispatch.sh"
+# What a running session holds open: lane.py since 1.0.0, ai-dispatch.sh in the releases before it.
+LEG_FILES = ("scripts/ai-dispatch.sh", "scripts/lane.py")
 TOKEN_VARS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
 # git's repository-locating variables (`git rev-parse --local-env-vars`): any
 # of them would point `git -C <release checkout>` at another repository,
@@ -1264,6 +1264,10 @@ def legs_on(path):
     raise LsofFailed("lsof -t %s exited %d: %s" % (path, rc, tail(err) or "no answer"))
 
 
+def leg_copies(what, plugin):
+    return [(what, os.path.join(plugin, name)) for name in LEG_FILES]
+
+
 def leg_problems(paths):
     """One reason per copy a leg holds open."""
     out = []
@@ -1550,10 +1554,10 @@ def preflight(check):
     records = [(key, label, read, verbs, read_runtime(read, dev_skills)) for key, label, read, verbs in RUNTIMES]
     copies = []
     if head != target:
-        copies.append(("the release checkout's copy", os.path.join(path, CHECKOUT_DISPATCH)))
+        copies += leg_copies("the release checkout's copy", os.path.join(path, "dodi-dev"))
     for key, label, read, verbs, rec in records:
         if rec["kind"] == "installed" and not is_done(rec, version):
-            copies.append(("%s's installed copy" % label, os.path.join(rec["root"], ROOT_DISPATCH)))
+            copies += leg_copies("%s's installed copy" % label, rec["root"])
     problems += leg_problems(copies)
     return {"path": path, "git": git, "lock": lock, "target": target, "version": version, "head": head,
             "token": token, "tags": steps, "records": records, "dev_skills": dev_skills, "problems": problems}
@@ -1633,7 +1637,7 @@ def checkout_step(p):
             say("checkout %s: already at the target %s" % (path, short(target)))
             return True
         if head != target:
-            held += leg_problems([("the release checkout's copy", os.path.join(path, CHECKOUT_DISPATCH))])
+            held += leg_problems(leg_copies("the release checkout's copy", os.path.join(path, "dodi-dev")))
     if held:
         for reason in held:
             say("checkout %s: held: %s" % (path, reason))
@@ -1660,7 +1664,7 @@ def one_runtime(key, label, read, verbs, version, dev_skills):
     if rec["kind"] == "unreadable":
         say("runtime %s: failed: the install record is unreadable: %s" % (key, rec["detail"]))
         return False
-    held = leg_problems([("%s's installed copy" % label, os.path.join(rec["root"], ROOT_DISPATCH))])
+    held = leg_problems(leg_copies("%s's installed copy" % label, rec["root"]))
     for reason in held:
         say("runtime %s: held: %s" % (key, reason))
     if held:
