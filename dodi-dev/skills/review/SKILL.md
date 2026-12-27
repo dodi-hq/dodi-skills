@@ -16,6 +16,8 @@ For a ticket in this workflow, `${CLAUDE_PLUGIN_ROOT}/scripts/review.py TICKET p
 - Do the files, interfaces and behavior it relies on exist as it says?
 - Are the steps in an order that works, with a way to tell each is done?
 - Do the tests cover the behavior that matters, including failure and edge cases?
+- Would each "done when" hold for someone using the product the way they really use it, not only for a direct call?
+- Is any check left to a person without naming the step an agent cannot do? Ask for changes.
 - Is any decision missing that would stop the coder or be guessed?
 - A plan headed `Design stage` has no steps or tests yet. Judge only its outcome, decisions and risks.
 

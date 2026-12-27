@@ -21,8 +21,10 @@ Scripts are in `${CLAUDE_PLUGIN_ROOT}/scripts/`. When one exits 10 it is still w
 - **Outcome:** what is true when this is done.
 - **Decisions**, each with its reason.
 - **Steps** in order, each with how to tell it is done. Name the files and interfaces that matter; leave ordinary coding choices to the coder.
-- **Tests:** the behaviors that must be covered, and at which level.
+- **Tests:** the behaviors that must be covered, and at which level. Automate what you can. For the rest, say how an agent checks it, for example in a browser, and with which account or data.
 - **Risks** and anything deliberately left out.
+
+Do not leave a check to a person, even if the epic does. The exception is a step an agent cannot do, such as entering a password: name that step and the reason, and keep the rest of the check with the agent. If an account or test data is missing, add a step that sets it up.
 
 Most tickets need one document. For a `complex` ticket, settle the design first: post a plan with only the outcome, decisions and risks, headed `Design stage`, get it through review, then add the steps and tests and have it reviewed again.
 
