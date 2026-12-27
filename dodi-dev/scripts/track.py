@@ -13,7 +13,8 @@
   track.py rate TICKET COMPLEXITY       change the rating: simple, standard or complex
   track.py fix EPIC TITLE COMPLEXITY FILE
                                         file a repair ticket whose plan is FILE, ready to deliver
-  track.py claim EPIC [--take-over]     this machine drives the epic; refused while another one does
+  track.py claim EPIC [--take-over]     this machine drives the epic in this repository, which is printed; refused
+                                        while another machine does, or from another repository than before
 
 OUTLINE.json: {"team": "DOD", "project": {"name", "summary", "content"} or {"id"}, "parent": "DOD-1",
   "issues": [{"key", "title", "description", "complexity": "simple|standard|complex",
@@ -29,7 +30,8 @@ import socket
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import (Stop, lane_live, linear, main, pages, read_json, settings, team_of, ticket_id, write_json)  # noqa: E402
+from common import (Stop, home, lane_live, linear, main, main_checkout, pages, read_json, repository, settings, team_of, ticket_id,  # noqa: E402
+                    write_json)
 
 APPROVED, PLANNED, HUMAN, EPIC = "epic-signed-off", "ready-to-implement", "pending-human", "epic"
 KINDS = ("plan", "decision", "question", "ruling", "note")
@@ -43,6 +45,7 @@ ISSUE = """id identifier title url description state { name type } parent { iden
   inverseRelations(first: 25) { nodes { type issue { identifier state { type } } } pageInfo { hasNextPage } }"""
 REVIEW = re.compile(r"dodi-review kind=(\S+) verdict=(\S+) subject=(\S+) by=(\S+)")
 DRIVER = re.compile(r"from `(.+?)`, last seen (\S+Z)")
+REPOSITORY = re.compile(r"^Repository: `(.+?)`", re.M)
 
 
 # ---- reads --------------------------------------------------------------
@@ -344,22 +347,36 @@ def driver(notes):
     return m.group(1), (datetime.datetime.now(datetime.timezone.utc) - seen).total_seconds() / 60
 
 
+def same_repository(epic, notes):
+    """Refuse to work on the epic from another repository than the one its driver note names."""
+    here = repository()
+    named = [m.group(1) for c in notes if c["body"].startswith("# Driver\n") for m in [REPOSITORY.search(c["body"])] if m]
+    if named and named[-1] != here:
+        path = read_json(home("repositories", named[-1].replace("/", "--") + ".json"), {}).get("path")
+        raise Stop("%s belongs to %s, and this is %s. %s" % (epic, named[-1], here, "It is on this machine: " + path if path and os.path.isdir(path)
+                                                          else "It has not been used on this machine yet"))
+    return here
+
+
 def claim(epic, take_over=False):
     me = os.environ.get("DODI_HOST") or socket.gethostname()
     now = datetime.datetime.now(datetime.timezone.utc)
-    body = "# Driver\n\nDriven from `%s`, last seen %s." % (me, now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+    old = [c for c in comments(epic) if c["body"].startswith("# Driver\n")]
+    here = same_repository(epic, [] if take_over else old)
+    body = "# Driver\n\nDriven from `%s`, last seen %s.\n\nRepository: `%s`" % (me, now.strftime("%Y-%m-%dT%H:%M:%SZ"), here)
     item = issue(epic)
     if item["state"]["type"] in ("backlog", "unstarted", "triage"):
         update(item, state="maturing")  # an epic in progress
-    old = [c for c in comments(epic) if c["body"].startswith("# Driver\n")]
-    if not old:
-        return comment(epic, body)
     host, minutes = driver(old)
     if host and host != me and not take_over and minutes < 60:
         raise Stop("%s is being driven from %s (last seen %d min ago)" % (epic, host, minutes))
-    linear("mutation($id: String!, $input: CommentUpdateInput!) { commentUpdate(id: $id, input: $input) { success } }",
-           {"id": old[-1]["id"], "input": {"body": body}}, team_of(epic))
-    return None
+    if old:
+        linear("mutation($id: String!, $input: CommentUpdateInput!) { commentUpdate(id: $id, input: $input) { success } }",
+               {"id": old[-1]["id"], "input": {"body": body}}, team_of(epic))
+    else:
+        comment(epic, body)
+    write_json(home("repositories", here.replace("/", "--") + ".json"), {"path": main_checkout()})
+    return here
 
 
 def brief(ident):
@@ -448,7 +465,7 @@ def run(argv):
     elif cmd == "fix":
         fix(ticket_id(args[0]), args[1], args[2], args[3])
     elif cmd == "claim" and args and args[1:] in ([], ["--take-over"]):
-        claim(ticket_id(args[0]), bool(args[1:]))
+        print("driving %s in %s" % (args[0], claim(ticket_id(args[0]), bool(args[1:]))))
     else:
         raise Stop("no such command; see --help", 2)
     return 0

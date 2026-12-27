@@ -243,6 +243,39 @@ class Ready(Base):
         self.do("track", "claim", "DOD-1", "--take-over", DODI_HOST="other")
         self.assertEqual(sum(c["body"].startswith("# Driver") for c in self.linear.comments), 1)
 
+    def test_an_epic_stays_in_its_repository(self):
+        self.epic(("a",))
+        self.assertIn("/origin", self.do("track", "claim", "DOD-1"))
+        self.git("init", "-q", "--bare", "-b", "main", self.path("elsewhere"), cwd=self.dir)
+        other = self.path("other")
+        self.git("clone", "-q", self.path("elsewhere"), other, cwd=self.dir)
+        self.git("commit", "-q", "--allow-empty", "-m", "first", cwd=other)
+        self.git("push", "-q", "origin", "HEAD:main", cwd=other)
+        body = self.write("body", "text")
+        for args in (("track", "claim", "DOD-1"), ("epic", "start", "DOD-1"), ("epic", "sync", "DOD-1"), ("epic", "pr", "DOD-1", body),
+                     ("epic", "checks", "DOD-1"), ("epic", "close", "DOD-1"), ("lane", "start", "DOD-2", "mature")):
+            with self.subTest(args=args):
+                said = self.do(*args, code=1, cwd=other)
+                self.assertIn("/elsewhere", said)
+                self.assertIn("on this machine: " + self.repo, said)
+        self.assertEqual(self.git("ls-remote", "--heads", "origin", cwd=other).count("refs/"), 1)
+        self.assertIn("not been used on this machine", self.do("track", "claim", "DOD-1", code=1, cwd=other, DODI_DEV_HOME=self.path("new-machine")))
+        # Any worktree of the right repository will do, and another spelling of its address.
+        self.git("worktree", "add", "-q", "--detach", self.path("side"))
+        self.git("remote", "set-url", "origin", self.path("origin") + "/")
+        self.do("track", "claim", "DOD-1", cwd=self.path("side"))
+        self.do("track", "claim", "DOD-1", "--take-over", cwd=other)
+        self.assertIn("/elsewhere", self.do("track", "claim", "DOD-1", code=1))
+
+    def test_an_epic_claimed_before_repositories_were_recorded(self):
+        self.epic()
+        self.do("track", "claim", "DOD-1")
+        note = next(c for c in self.linear.comments if c["body"].startswith("# Driver"))
+        note["body"] = note["body"].split("\n\nRepository:")[0]
+        self.do("epic", "start", "DOD-1")
+        self.do("track", "claim", "DOD-1")
+        self.assertIn("Repository: `", note["body"])
+
 
 class Reviews(Base):
     def test_simple_gets_one_review_and_standard_gets_two(self):
