@@ -35,9 +35,10 @@ GH = """#!/usr/bin/env bash
 echo "gh $*" >>"$FAKE/calls"
 sha=${2#*commits/}; sha=${sha%%/*}  # a commit with its own answer in checks-SHA, else the one for all
 case "$2" in
-  *pulls\\?*state=open*) echo '[]';;
+  *pulls\\?*state=open*) cat "$FAKE/open" 2>/dev/null || echo '[]';;
   *pulls\\?*) cat "$FAKE/pr" 2>/dev/null || echo '[]';;
-  */pulls) echo '{"html_url": "https://github.test/pr/1"}';;
+  */pulls) [ -e "$FAKE/refuse-pr" ] && exit 1
+    echo '[{"html_url": "https://github.test/pr/1"}]' >"$FAKE/open"; echo '{"html_url": "https://github.test/pr/1"}';;
   */pulls/1) cat "$FAKE/view" 2>/dev/null || echo '{}';;
   */check-runs*) cat "$FAKE/checks-$sha" 2>/dev/null || cat "$FAKE/checks";;
   */status*) cat "$FAKE/statuses" 2>/dev/null || echo '{"statuses": []}';;
@@ -535,9 +536,8 @@ class Epic(Base):
         self.write("app/m.txt", "main moved\n")
         self.commit(self.repo, "main moved")
         self.git("push", "-q", "origin", "HEAD:main")
-        self.assertIn("behind", self.do("epic", "pr", "DOD-1", body, code=1))
         self.do("epic", "sync", "DOD-1")
-        self.do("epic", "pr", "DOD-1", body)
+        self.do("epic", "pr", "DOD-1", body, "--", "true")
         self.assertNotIn("merge", self.calls())
         head = self.git("ls-remote", "origin", "epic/dod-1").split()[0]
         pr = {"number": 1, "html_url": "u", "merged_at": None, "head": {"sha": head}, "base": {"ref": "main"}}
@@ -563,7 +563,7 @@ class Epic(Base):
         self.do("epic", "checks", "DOD-1", code=10, DODI_WAIT_SECONDS="0")
         self.do("epic", "close", "DOD-1", code=1)
         self.write("fake/pr", json.dumps([dict(pr, merged_at="2026-01-01")]))
-        for args in (("start", "DOD-1"), ("sync", "DOD-1"), ("pr", "DOD-1", body)):  # a new driver starts from the top
+        for args in (("start", "DOD-1"), ("sync", "DOD-1"), ("pr", "DOD-1", body, "--", "true")):  # a new driver starts from the top
             self.assertIn("already merged", self.do("epic", *args, code=1))
         self.do("epic", "close", "DOD-1")
         self.assertEqual(self.git("ls-remote", "origin", "epic/dod-1"), "")
@@ -650,6 +650,148 @@ class Epic(Base):
         self.assertIn("already in sync", self.do("epic", "sync", "DOD-1"))
 
 
+class PullRequest(Base):
+    """epic.py pr: the last sync, the short check on its result, then the pull request."""
+
+    RUN = 'echo x >>"$FAKE/runs"'
+    SLOW = RUN + '; while [ ! -e "$FAKE/go" ]; do sleep 0.2; done'
+    SHORT = {"DODI_WAIT_SECONDS": "1", "DODI_LANE_WAIT_SECONDS": "1"}
+
+    def setUp(self):
+        super().setUp()
+        self.body = self.write("body", "Ships it.")
+        self.epic()
+
+    def pr(self, *command, code=0, **env):
+        return self.do("epic", "pr", "DOD-1", self.body, *(("--",) + command if command else ()), code=code, **env)
+
+    def opened(self):
+        """How often GitHub was asked to create a pull request."""
+        return self.calls().count("/pulls -f ")
+
+    def runs(self):
+        return open(self.path("fake/runs")).read().count("x") if os.path.exists(self.path("fake/runs")) else 0
+
+    def assert_nothing_opened(self):
+        self.assertEqual(self.opened(), 0)
+        self.assertNotIn("stage: pr-open", self.do("track", "brief", "DOD-1"))
+        self.assertFalse(os.path.exists(self.path("app-check-DOD-1")))
+
+    def test_behind_the_target_it_syncs_checks_and_opens(self):
+        self.advance("epic/dod-1", "b.txt", "epic\n")
+        main = self.advance("main", "m.txt", "main moved\n")
+        said = self.pr('test -f b.txt && test -f m.txt && echo {base} >"$FAKE/base"')
+        self.assertIn("merged main into epic/dod-1", said)
+        self.assertIn("github.test/pr/1", said)
+        self.assertEqual(open(self.path("fake/base")).read(), "origin/main\n")
+        self.git("merge-base", "--is-ancestor", main, self.tip("epic/dod-1"))
+        self.assertIn("-f base=main", self.calls())
+        self.assertIn("stage: pr-open", self.do("track", "brief", "DOD-1"))
+        self.assertFalse(os.path.exists(self.path("app-check-DOD-1")))
+
+    def test_the_repositorys_own_check_comes_from_the_merged_commit(self):
+        self.assertIn("names no short check", self.pr(code=2))
+        self.settings(ci="test -f .dodi-dev.json")  # the epic has it only once synced
+        self.assertIn("names its own short check", self.pr("true", code=1))
+        self.assert_nothing_opened()
+        self.assertIn("passed", self.pr())
+
+    def test_a_failed_check_opens_nothing(self):
+        said = self.pr('echo broken; test -e "$FAKE/fixed"', code=1)
+        self.assertIn("broken", said)
+        self.assert_nothing_opened()
+        self.write("fake/fixed", "")
+        self.pr('echo broken; test -e "$FAKE/fixed"')
+        self.assertEqual(self.opened(), 1)
+
+    def test_a_conflict_opens_nothing_and_checks_nothing(self):
+        self.advance("epic/dod-1", "a.txt", "epic\n")
+        self.advance("main", "a.txt", "main\n")
+        said = self.pr(self.RUN, code=1)
+        self.assertIn('track.py fix DOD-1 "Merge main into epic/dod-1" COMPLEXITY FILE', said)
+        self.assertEqual(self.runs(), 0)
+        self.assert_nothing_opened()
+
+    def test_a_merge_that_fails_without_a_conflict_is_an_error(self):
+        hook = self.write("app/.git/hooks/pre-merge-commit", "#!/bin/sh\necho no >&2; exit 1\n")
+        os.chmod(hook, 0o755)
+        self.advance("epic/dod-1", "b.txt", "epic\n")
+        self.advance("main", "m.txt", "main moved\n")
+        said = self.pr(self.RUN, code=2)
+        self.assertNotIn("track.py fix", said)
+        self.assertEqual(self.runs(), 0)
+        self.assertFalse(os.path.exists(self.path("app-sync-DOD-1")))
+
+    def test_a_running_check_is_picked_up_though_the_target_moved(self):
+        self.assertIn("still running", self.pr(self.SLOW, code=10, **self.SHORT))
+        before = self.tip("epic/dod-1")
+        self.advance("main", "m.txt", "main moved\n")
+        self.write("fake/go", "")
+        self.pr(self.SLOW)
+        self.assertEqual((self.runs(), self.opened(), self.tip("epic/dod-1")), (1, 1, before))
+
+    def test_another_command_stops_the_running_check(self):
+        self.pr(self.SLOW + '; touch "$FAKE/finished"', code=10, **self.SHORT)
+        self.pr("true")
+        self.write("fake/go", "")
+        time.sleep(1)
+        self.assertFalse(os.path.exists(self.path("fake/finished")))
+        self.assertEqual(self.opened(), 1)
+
+    def test_after_a_failure_a_moved_target_is_synced_and_checked(self):
+        self.pr("test -f late.txt", code=1)
+        self.advance("main", "late.txt", "late\n")
+        self.pr("test -f late.txt")
+        self.assertEqual(self.opened(), 1)
+
+    def test_a_pass_counts_only_for_its_commit_and_command(self):
+        self.write("fake/refuse-pr", "")
+        self.pr(self.RUN, code=2)
+        os.remove(self.path("fake/refuse-pr"))
+        asked = self.opened()
+        self.pr("false", code=1)  # another command is run, not taken as passed
+        self.assertEqual(self.opened(), asked)
+        self.write("fake/refuse-pr", "")
+        self.pr(self.RUN, code=2)
+        os.remove(self.path("fake/refuse-pr"))
+        runs = self.runs()
+        self.pr(self.RUN)
+        self.assertEqual(self.runs(), runs)
+        self.assertFalse(os.path.exists(self.path("app-check-DOD-1")))
+
+    def test_two_calls_at_once_check_once(self):
+        args = [sys.executable, os.path.join(SCRIPTS, "epic.py"), "pr", "DOD-1", self.body, "--", self.SLOW]
+        both = [subprocess.Popen(args, cwd=self.repo, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for _ in range(2)]
+        time.sleep(3)
+        self.write("fake/go", "")
+        for p in both:
+            said = p.communicate(timeout=60)[0]
+            self.assertEqual(p.returncode, 0, said)
+        self.assertEqual((self.runs(), self.opened()), (1, 1))
+        self.assertFalse(os.path.exists(self.path("app-check-DOD-1")))
+
+    def test_an_epic_that_moves_during_the_check_is_not_opened(self):
+        move = ('test -e "$FAKE/moved" || { touch "$FAKE/moved"; '
+                'git push -q origin "$(git commit-tree "HEAD^{tree}" -p HEAD -m moved):refs/heads/epic/dod-1"; }')
+        self.assertIn("moved during the check", self.pr(move, code=1))
+        self.assert_nothing_opened()
+        self.pr(move)
+        self.assertEqual(self.opened(), 1)
+
+    def test_a_check_that_changes_its_worktree_runs_again(self):
+        command = self.RUN + '; test -e "$FAKE/clean" || touch stray'
+        self.assertIn("worktree changed", self.pr(command, code=1))
+        self.assert_nothing_opened()
+        self.write("fake/clean", "")
+        self.pr(command)
+        self.assertEqual((self.runs(), self.opened()), (2, 1))
+
+    def test_a_folder_in_the_way_of_the_check_is_left_alone(self):
+        self.write("app-check-DOD-1/mine.txt", "mine\n")
+        self.assertIn("in the way", self.pr("true", code=1))
+        self.assertEqual(os.listdir(self.path("app-check-DOD-1")), ["mine.txt"])
+
+
 class Settings(Named):
     def ask(self, name, code=0):
         p = subprocess.run([sys.executable, "-c", "import sys, json; sys.path.insert(0, sys.argv[1]); import common\n"
@@ -697,11 +839,11 @@ class NamedEpic(Named):
         self.epic(("a",))
         self.assertEqual(self.tip("epic/dod-1"), self.tip("main"))  # not integration
         self.do("track", "stage", "DOD-2", "merged")
-        self.assertIn("behind integration", self.do("epic", "pr", "DOD-1", self.body, code=1))
         self.assertIn("into integration or main", self.do("epic", "checks", "DOD-1", code=1))
-        self.assertIn("merged integration", self.do("epic", "sync", "DOD-1"))
+        said = self.do("epic", "pr", "DOD-1", self.body, "--", 'test -f i.txt && echo {base} >"$FAKE/base"')
+        self.assertIn("merged integration", said)
         self.assertEqual(self.git("show", "origin/epic/dod-1:i.txt"), "integration")
-        self.do("epic", "pr", "DOD-1", self.body)
+        self.assertEqual(open(self.path("fake/base")).read(), "origin/integration\n")
         self.assertIn("-f base=integration", self.calls())
         self.assertNotIn("-f base=main", self.calls())
         self.pulls(self.pull("integration"))
@@ -721,7 +863,7 @@ class NamedEpic(Named):
         self.pulls(self.pull("other"), self.pull("main"))
         self.runs(x="success")
         self.assertIn("green: u-main", self.do("epic", "checks", "DOD-1"))
-        self.do("epic", "pr", "DOD-1", self.body)
+        self.do("epic", "pr", "DOD-1", self.body, "--", "true")
         self.assertIn("-f base=main", self.calls())
         self.pulls(self.pull("main", merged=True))
         self.do("epic", "close", "DOD-1")
@@ -737,7 +879,7 @@ class NamedEpic(Named):
         self.do("epic", "start", "DOD-1")
         self.finished("DOD-2", self.tree("DOD-2"))
         self.do("epic", "sync", "DOD-1")
-        self.do("epic", "pr", "DOD-1", self.body)
+        self.do("epic", "pr", "DOD-1", self.body, "--", "true")
         self.assertIn("-f base=integration", self.calls())
 
     def test_a_sync_repair_lands_with_two_parents(self):
@@ -988,6 +1130,88 @@ class Lanes(Base):
         self.assertGreater(time.time() - began, 3)
         self.lane("stop", "DOD-2")
         self.lane("stop", "DOD-3")
+
+    def test_every_lane_starts_from_the_targets_tip(self):
+        self.epic(("a",), ("b",))
+        self.planned("DOD-3")
+        for ticket, lane, name in (("DOD-2", "mature", "m.txt"), ("DOD-3", "deliver", "n.txt")):
+            with self.subTest(lane=lane):
+                main = self.advance("main", name, "main moved\n")
+                self.session("test -f " + name)
+                self.assertIn("merged main into epic/dod-1", self.lane("start", ticket, lane))
+                self.assertIn("exit 0", self.lane("wait", "DOD-1"))
+                self.git("merge-base", "--is-ancestor", main, self.tip("epic/dod-1"))
+                self.assertTrue(os.path.exists(self.path("app-epic-DOD-1", name)))
+
+    def test_a_lane_starts_from_the_named_branch(self):
+        self.name_a_branch()
+        self.epic(("a",))
+        self.advance("main", "n.txt", "not promoted\n")
+        self.session("test -f i.txt && test ! -f n.txt")
+        self.assertIn("merged integration into epic/dod-1", self.lane("start", "DOD-2", "mature"))
+        self.assertIn("exit 0", self.lane("wait", "DOD-1"))
+
+    def test_a_sync_leaves_a_running_lane_alone(self):
+        self.epic(("a",), ("b",))
+        self.planned("DOD-2")
+        self.session("""case "$*" in *DOD-2*)
+  echo mine >n.txt; git add -A; git commit -qm w; echo half >h.txt; git rev-parse HEAD >"$FAKE/head"
+  while [ ! -e "$FAKE/go" ]; do sleep 0.2; done
+  test "$(git branch --show-current)" = ticket/dod-2; test "$(git rev-parse HEAD)" = "$(cat "$FAKE/head")"
+  test "$(cat h.txt)" = half; rm h.txt
+  "$S/review.py" DOD-2 code >&2; "$S/ci.py" -- true >&2
+  code=0; "$S/land.py" >&2 || code=$?; test $code = 5
+  "$S/ci.py" -- true >&2; "$S/land.py" >&2;;
+esac""")
+        self.lane("start", "DOD-2", "deliver")
+        for _ in range(100):
+            if os.path.exists(self.path("fake/head")):
+                break
+            time.sleep(0.1)
+        self.advance("main", "m.txt", "main moved\n")
+        self.lane("start", "DOD-3", "mature")
+        self.assertIn("exit 0", self.lane("wait", "DOD-1"))  # the second lane
+        self.write("fake/go", "")
+        self.assertRegex(self.lane("wait", "DOD-1"), r"DOD-2 deliver lane ended .*merged, exit 0")
+        self.git("fetch", "-q")
+        self.assertEqual(self.git("show", "origin/epic/dod-1:n.txt"), "mine")
+        self.assertEqual(self.git("show", "origin/epic/dod-1:m.txt"), "main moved")
+
+    def test_a_conflict_holds_every_lane_but_the_repairs(self):
+        self.epic(("a",), ("b",))
+        path = self.tree("DOD-2", name="a.txt", text="epic\n")
+        self.do("review", "DOD-2", "code", cwd=path)
+        self.do("ci", "--", "true", cwd=path)
+        self.do("land", cwd=path)
+        self.advance("main", "a.txt", "main\n")
+        before = self.tip("epic/dod-1")
+        said = self.lane("start", "DOD-3", "mature", code=1)
+        self.assertIn("a.txt", said)
+        self.assertIn('track.py fix DOD-1 "Merge main into epic/dod-1" COMPLEXITY FILE', said)
+        self.assertFalse(os.path.exists(self.path("app-mature-DOD-3")))
+        self.assertFalse(os.path.exists(self.path("app-sync-DOD-1")))
+        self.assertIn("stage: todo", self.do("track", "brief", "DOD-3"))
+        self.assertEqual(self.tip("epic/dod-1"), before)
+        self.do("track", "fix", "DOD-1", "Merge main into epic/dod-1", "simple", self.write("p", "Merge origin/main, keep both."))
+        self.assertIn("already filed: DOD-4", self.lane("start", "DOD-3", "mature", code=1))
+        self.session('git merge -q origin/main >&2 || true; echo "epic main" >a.txt; git add -A; git commit -qm merge; '
+                     '"$S/review.py" DOD-4 code >&2; "$S/ci.py" -- true >&2; "$S/land.py" >&2')
+        self.lane("start", "DOD-4", "deliver")
+        self.assertIn("ticket is merged", self.lane("wait", "DOD-1"))
+        self.session('grep -q "epic main" a.txt')
+        self.lane("start", "DOD-3", "mature")
+        self.assertIn("exit 0", self.lane("wait", "DOD-1"))
+
+    def test_a_refused_start_syncs_nothing(self):
+        self.epic(("a",))
+        self.advance("main", "m.txt", "main moved\n")
+        before = self.tip("epic/dod-1")
+        json.dump(dict(self.rules, machine=dict(self.rules["machine"], max_load_per_cpu=-1)), open(self.rules_file, "w"))
+        self.assertIn("processors", self.lane("start", "DOD-2", "mature", code=1))
+        self.assertEqual(self.tip("epic/dod-1"), before)
+        json.dump(self.rules, open(self.rules_file, "w"))
+        self.git("push", "-q", "origin", "--delete", "epic/dod-1")
+        self.assertIn("epic.py start", self.lane("start", "DOD-2", "mature", code=1))
 
     def test_a_usage_limit_holds_new_lanes(self):
         self.epic(("a",))
