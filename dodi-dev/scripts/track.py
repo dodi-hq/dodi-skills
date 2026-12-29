@@ -11,8 +11,9 @@
   track.py post TICKET KIND FILE        KIND: plan, decision, question, ruling or note ('-' reads stdin)
   track.py stage TICKET STAGE           maturing, planned, delivering, pr-open, merged or needs-human
   track.py rate TICKET COMPLEXITY       change the rating: simple, standard or complex
-  track.py fix EPIC TITLE COMPLEXITY FILE
-                                        file a repair ticket whose plan is FILE, ready to deliver
+  track.py fix EPIC|TEAM TITLE COMPLEXITY FILE
+                                        file a repair ticket whose plan is FILE, ready to deliver. With a team key
+                                        such as DOD it belongs to no epic; refused while one with this title is open
   track.py claim EPIC [--take-over]     this machine drives the epic in this repository, which is printed; refused
                                         while another machine does, or from another repository than before
 
@@ -30,10 +31,11 @@ import socket
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import (Stop, home, lane_live, linear, main, main_checkout, pages, read_json, repository, settings, team_of, ticket_id,  # noqa: E402
+from common import (TICKET, Stop, home, lane_live, linear, main, main_checkout, pages, read_json, repository, settings, team_of, ticket_id,  # noqa: E402
                     write_json)
 
 APPROVED, PLANNED, HUMAN, EPIC = "epic-signed-off", "ready-to-implement", "pending-human", "epic"
+TEAM = re.compile(r"[A-Z][A-Z0-9]*")
 KINDS = ("plan", "decision", "question", "ruling", "note")
 # Stage -> the state names to use, in order, and the state type to fall back on.
 STATES = {"maturing": (("In Progress",), "started"), "planned": (("Ready to Implement", "Todo"), "unstarted"),
@@ -238,7 +240,7 @@ def set_stage(ident, stage):
 
 def check_outline(o):
     errors, keys = [], [i.get("key") for i in o.get("issues", [])]
-    if not re.fullmatch(r"[A-Z][A-Z0-9]*", o.get("team", "")):
+    if not TEAM.fullmatch(o.get("team", "")):
         errors.append("team must be a team key such as DOD")
     if not keys or None in keys or len(set(keys)) != len(keys):
         errors.append("issues must be a non-empty list, each with its own key")
@@ -258,16 +260,20 @@ def check_outline(o):
         raise Stop("nothing filed: %s wait on each other" % ", ".join(loop), 2)
 
 
+def team_named(key):
+    found = linear("query($key: String!) { teams(filter: { key: { eq: $key } }) { nodes { id key } } }", {"key": key}, key)["teams"]["nodes"]
+    if not found:
+        raise Stop("Linear has no team %s" % key, 2)
+    return found[0]
+
+
 def create(path):
     o = read_json(path)
     if o is None:
         raise Stop("no file %s" % path, 2)
     check_outline(o)
     key = o["team"]
-    found = linear("query($key: String!) { teams(filter: { key: { eq: $key } }) { nodes { id key } } }", {"key": key}, key)["teams"]["nodes"]
-    if not found:
-        raise Stop("Linear has no team %s" % key, 2)
-    team, project, parent = found[0], o.get("project"), None
+    team, project, parent = team_named(key), o.get("project"), None
     if project and not project.get("id"):
         same = linear("query($name: String!) { projects(first: 5, filter: { name: { eq: $name } }) { nodes { id url } } }",
                       {"name": project["name"]}, key)["projects"]["nodes"]
@@ -315,19 +321,32 @@ def create(path):
         print("%s %s %s" % (i["key"], i["id"], i["title"]))
 
 
-def fix(epic, title, level, path):
-    """A repair the driver found (failed CI, a sync conflict): no maturing lane, the same delivery reviews."""
+def fix(owner, title, level, path):
+    """A repair the driver found (failed CI, a sync conflict, a red full run): no maturing lane, the same delivery reviews.
+
+    owner is the epic it belongs to, or a team key when it belongs to none.
+    """
     if level not in settings()["complexity"]:
         raise Stop("the rating is simple, standard or complex", 2)
-    parent, text = issue(epic), open(path).read()
+    parent = issue(owner) if TICKET.fullmatch(owner) else None
+    text = open(path).read()
     if not text.strip():
         raise Stop("the plan file is empty", 2)
-    if title in {c["title"] for c in children(epic) if stage_of(c) not in ("merged", "canceled")}:
-        raise Stop("an open ticket with that title is already filed under %s" % epic)
-    new = {"teamId": parent["team"]["id"], "title": title, "description": "Repair found while finishing %s." % epic,
-           "parentId": parent["id"], "labelIds": [label_id("complexity:" + level, parent["team"])]}
+    team = parent["team"] if parent else team_named(owner)
+    if parent:
+        same = [c["identifier"] for c in children(owner) if c["title"] == title and stage_of(c) not in ("merged", "canceled")]
+    else:
+        same = [n["identifier"] for n in linear("""query($team: ID!, $title: String!, $closed: [String!]) { issues(first: 1, filter: {
+            team: { id: { eq: $team } }, title: { eq: $title }, state: { type: { nin: $closed } } }) { nodes { identifier } } }""",
+                                                {"team": team["id"], "title": title, "closed": CLOSED}, owner)["issues"]["nodes"]]
+    if same:
+        raise Stop("an open ticket with that title is already filed under %s: %s" % (owner, same[0]))
+    new = {"teamId": team["id"], "title": title, "labelIds": [label_id("complexity:" + level, team)],
+           "description": "Repair found while finishing %s." % owner if parent else "Repair for a red full run. It belongs to no epic."}
+    if parent:
+        new["parentId"] = parent["id"]
     ident = linear("mutation($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { identifier } } }",
-                   {"input": new}, team_of(epic))["issueCreate"]["issue"]["identifier"]
+                   {"input": new}, team["key"])["issueCreate"]["issue"]["identifier"]
     comment(ident, "# Plan\n\n" + text.strip())
     update(issue(ident), add=[PLANNED], state="planned")
     print(ident)
@@ -463,7 +482,8 @@ def run(argv):
         new = "complexity:" + args[1]
         update(item, add=[new], remove=[n for n in labels(item) if n.startswith("complexity:") and n != new])
     elif cmd == "fix":
-        fix(ticket_id(args[0]), args[1], args[2], args[3])
+        owner = args[0].upper()
+        fix(owner if TEAM.fullmatch(owner) else ticket_id(owner), args[1], args[2], args[3])
     elif cmd == "claim" and args and args[1:] in ([], ["--take-over"]):
         print("driving %s in %s" % (args[0], claim(ticket_id(args[0]), bool(args[1:]))))
     else:

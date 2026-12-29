@@ -18,7 +18,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import models  # noqa: E402
 import track  # noqa: E402
-from common import (ROOT, Stop, default_branch, dirty, fetch, git, home, main, main_checkout, patch_id, settings,  # noqa: E402
+from common import (ROOT, Stop, dirty, fetch, git, home, main, main_checkout, merge_branch, patch_id, settings,  # noqa: E402
                     ticket_id)
 
 VERDICT = re.compile(r"^\W*VERDICT:\s*(APPROVED|CHANGES)\W*$", re.M)
@@ -26,7 +26,7 @@ VERDICT = re.compile(r"^\W*VERDICT:\s*(APPROVED|CHANGES)\W*$", re.M)
 
 def base_of(item, repo):
     """(branch name, commit) the ticket's code is compared with and lands on."""
-    branch = "epic/" + item["parent"]["identifier"].lower() if item["parent"] else default_branch(repo)
+    branch = "epic/" + item["parent"]["identifier"].lower() if item["parent"] else merge_branch(repo)
     commit = fetch(repo, branch)
     if not commit:
         raise Stop("origin has no branch %s" % branch, 2)

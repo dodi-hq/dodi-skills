@@ -54,6 +54,9 @@ class Linear:
             return {"projects": {"nodes": [p for p in self.projects.values() if p["name"] == v["name"]]}}
         if "project(id" in q:
             return {"project": {"issues": self.page([self.show(i) for i in self.issues.values() if i["project"] == v["id"]], v["after"])}}
+        if "issues(first: 1, filter" in q:
+            return {"issues": {"nodes": [{"identifier": i["id"]} for i in self.issues.values() if v["team"] == "t1" and i["title"] == v["title"]
+                                         and self.state(i["state"])["type"] not in v["closed"]][:1]}}
         found = self.issues.get(v["id"])
         if not found:
             return {"issue": None}
