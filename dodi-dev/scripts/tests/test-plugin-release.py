@@ -126,10 +126,10 @@ def gh():
     if ARGS[:2] == ["auth", "token"]:
         log(host=host)
         if host != "github.com":
-            sys.stderr.write("no oauth token found for %s account bot-dodi\n" % host)
+            sys.stderr.write("no oauth token found for %s account may-dodi\n" % host)
             sys.exit(1)
         if c.get("gh_no_user"):
-            sys.stderr.write("no oauth token found for github.com account bot-dodi\n")
+            sys.stderr.write("no oauth token found for github.com account may-dodi\n")
             sys.exit(1)
         if "gh_token_answer" in c:  # an answer other than the keyring's token, and its exit code
             sys.stdout.buffer.write((c["gh_token_answer"] + "\n").encode("utf-8", "surrogateescape"))
@@ -158,7 +158,7 @@ def gh():
     if path == "user":
         if c.get("gh_user_fail"):
             sys.stderr.write(c["gh_user_fail"]); sys.exit(1)
-        print(json.dumps({{"login": c.get("gh_login", "bot-dodi")}}))
+        print(json.dumps({{"login": c.get("gh_login", "may-dodi")}}))
     elif method == "POST" and path == "repos/dodi-hq/dodi-skills/git/tags":
         t = body["tagger"]
         text = "object %s\ntype commit\ntag %s\ntagger %s <%s> %d +0000\n\n%s" % (
@@ -618,8 +618,8 @@ def refuse_leg_in_flight():
 
 @case
 def refuse_identity():
-    for ctl, needle in (({"gh_login": "may-keepur"}, "reads as may-keepur, not bot-dodi"),
-                        ({"gh_no_user": True}, "has no bot-dodi token")):
+    for ctl, needle in (({"gh_login": "may-keepur"}, "reads as may-keepur, not may-dodi"),
+                        ({"gh_no_user": True}, "has no may-dodi token")):
         h, c1, c2, c3 = standard()
         try:
             h.set_ctl(ctl)
@@ -2644,7 +2644,7 @@ def no_credential_from_identity():
     h, c1, c2, c3 = standard()
     try:
         rows = [("gh login", {"gh_login": cred_url(userinfo)}, userinfo,
-                 "the release identity reads as https://[redacted]@host.invalid/x, not bot-dodi")
+                 "the release identity reads as https://[redacted]@host.invalid/x, not may-dodi")
                 for userinfo in (CRED, LONG_CRED)]
         rows += [("gh error output", {"gh_user_fail": "gh: cannot reach %s (HTTP 401)\n" % cred_url(userinfo)}, userinfo,
                   "(`gh api user` exited 1: gh: cannot reach https://[redacted]@host.invalid/x (HTTP 401))")
@@ -2877,8 +2877,8 @@ def well_formed_token_edges():
             no_traceback(label, out)
             check(rc == 0, "%s: --check expected exit 0, got %d:\n%s" % (label, rc, out))
             assert_no_leak(label, out, token)
-            for login, needle in ((token, "the release identity reads as [redacted], not bot-dodi"),
-                                  (cred_url("u:" + token), "reads as https://[redacted]@host.invalid/x, not bot-dodi")):
+            for login, needle in ((token, "the release identity reads as [redacted], not may-dodi"),
+                                  (cred_url("u:" + token), "reads as https://[redacted]@host.invalid/x, not may-dodi")):
                 h.set_ctl({"gh_login": login})
                 before = h.snapshot()
                 rc, out = h.run()
@@ -3111,8 +3111,8 @@ MALFORMED = (
     ("well-formed, from a non-zero exit", "Fake1105WellFormedNonZeroQzxvWj", 1),
 )
 MALFORMED_LINES = [
-    "refused: gh's answer for the bot-dodi token is not one well-formed GitHub token (one word of 9 to 4,096 ASCII "
-    "letters, digits and underscores); log bot-dodi in to gh again",
+    "refused: gh's answer for the may-dodi token is not one well-formed GitHub token (one word of 9 to 4,096 ASCII "
+    "letters, digits and underscores); log may-dodi in to gh again",
     "plugin-release: refused in preflight; nothing was written beyond the fetch (exit 3)"]
 
 
