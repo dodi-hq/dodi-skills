@@ -38,7 +38,8 @@ case "$2" in
   *pulls\\?*state=open*) cat "$FAKE/open" 2>/dev/null || echo '[]';;
   *pulls\\?*) cat "$FAKE/pr" 2>/dev/null || echo '[]';;
   */pulls) [ -e "$FAKE/refuse-pr" ] && exit 1
-    echo '[{"html_url": "https://github.test/pr/1"}]' >"$FAKE/open"; echo '{"html_url": "https://github.test/pr/1"}';;
+    echo '[{"number": 1, "html_url": "https://github.test/pr/1"}]' >"$FAKE/open"; echo '{"number": 1, "html_url": "https://github.test/pr/1"}';;
+  */issues/*/labels) if [ -e "$FAKE/refuse-label" ]; then rm "$FAKE/refuse-label"; exit 1; fi; echo '[]';;
   */pulls/1) cat "$FAKE/view" 2>/dev/null || echo '{}';;
   */check-runs*) cat "$FAKE/checks-$sha" 2>/dev/null || cat "$FAKE/checks";;
   */status*) cat "$FAKE/statuses" 2>/dev/null || echo '{"statuses": []}';;
@@ -182,6 +183,10 @@ class Named(Base):
         """The check runs GitHub reports, for one commit or for every other."""
         rows = [{"name": n, "conclusion": c} for n, c in found.items()]
         self.write("fake/checks" + ("-" + sha if sha else ""), json.dumps({"total_count": len(rows), "check_runs": rows}))
+
+    def posted(self, found):
+        """The commit statuses GitHub reports, as {context: state}."""
+        self.write("fake/statuses", json.dumps({"statuses": [{"context": c, "state": s} for c, s in found.items()]}))
 
     def finished(self, ticket, path, code=0):
         self.do("review", ticket, "code", cwd=path)
@@ -906,17 +911,106 @@ class NamedEpic(Named):
         self.do("land", cwd=self.path("solo"))
         self.assertIn("-f base=integration", self.calls())
 
+    def checks(self, code):
+        return self.do("epic", "checks", "DOD-1", code=code, DODI_WAIT_SECONDS="0")
+
     def test_the_full_run_on_a_pull_request_is_not_the_epics(self):
         self.epic()
         self.pulls(self.pull("integration"))
-        for found, code, held in (({"x": "success", "full": "failure"}, 0, True), ({"x": "success", "full": None}, 0, True),
-                                  ({"x": "success", "full": "success"}, 0, False), ({"x": "failure", "full": "failure"}, 1, True),
-                                  ({"x": None, "full": "failure"}, 10, True), ({"full": "failure"}, 10, True)):
-            with self.subTest(found=found):
-                self.runs(**found)
-                said = self.do("epic", "checks", "DOD-1", code=code, DODI_WAIT_SECONDS="0")
+        for full, code, held in (("failure", 0, True), ("pending", 0, True), ("success", 0, False)):
+            with self.subTest(full=full):
+                self.runs()
+                self.posted({"Quick check (integration)": "success", "full": full})
+                said = self.checks(code)
                 self.assertEqual("merges into integration are held" in said, held, said)
-        self.assertIn("0 of 0 checks", said)
+        self.runs(full=None)  # a check run carries the verdict as well as a status does
+        self.posted({"Quick check (integration)": "success"})
+        self.assertIn("merges into integration are held", self.checks(0))
+
+    def test_only_the_quick_check_of_the_target_counts(self):
+        self.epic()
+        self.pulls(self.pull("integration"))
+        self.runs(failed="failure", dropped="cancelled", running=None)
+        for old in ("failure", "pending"):
+            with self.subTest(old=old):
+                self.posted({"Quick check (main)": old, "Quick check (integration)": "success", "other": "failure"})
+                self.assertIn("green: u-integration", self.checks(0))
+        for state, code in (("failure", 1), ("error", 1), ("pending", 10)):
+            with self.subTest(state=state):
+                self.posted({"Quick check (integration)": state})
+                self.assertIn("Quick check (integration)", self.checks(code))
+
+    def test_no_quick_check_yet_is_pending(self):
+        self.epic()
+        self.pulls(self.pull("integration"))
+        self.runs(**{"x": "success", "Quick check (integration)": "success"})  # only the commit status is the quick check
+        self.posted({"other": "success"})
+        self.assertIn("no Quick check (integration)", self.checks(10))
+        head = self.tip("epic/dod-1")
+        self.write("home/no-checks/" + head, str(time.time() - 400))
+        self.assertIn("is still missing", self.checks(10))
+        self.posted({"Quick check (integration)": "success"})
+        self.pulls(self.pull("integration", sha="older"))
+        self.checks(10)
+        self.pulls(self.pull("integration"))
+        self.write("fake/view", json.dumps({"mergeable_state": "dirty"}))
+        self.assertIn("conflicts", self.checks(1))
+
+    def test_a_pull_request_into_the_default_branch_reads_every_check(self):
+        self.epic()
+        self.pulls(self.pull("main"))
+        self.runs(x="success")
+        self.assertIn("green: u-main", self.checks(0))
+        self.runs(x="failure")
+        self.posted({"Quick check (main)": "success"})
+        self.assertIn("failing on u-main: x", self.checks(1))
+
+    def test_merge_into_naming_the_default_branch_reads_every_check(self):
+        self.settings(merge_into="main")
+        self.epic()
+        self.pulls(self.pull("main"))
+        self.runs(x="success")
+        self.assertIn("green: u-main", self.checks(0))
+
+    def test_only_a_repair_is_labelled(self):
+        self.do("track", "create", self.outline(issues=[self.item("solo")]))
+        self.git("worktree", "add", "-q", "-b", "ticket/dod-1", self.path("solo"), "origin/integration")
+        self.write("solo/s.txt", "s\n")
+        self.commit(self.path("solo"), "work")
+        self.finished("DOD-1", self.path("solo"))
+        self.assertNotIn("/labels", self.calls())
+        self.epic_pull_request()
+        self.assertNotIn("/labels", self.calls())
+
+    def epic_pull_request(self):
+        self.do("track", "create", self.outline(issues=[dict(self.item("epic", "standard"), epic=True)]))
+        self.do("track", "approve", "DOD-2")
+        self.do("epic", "start", "DOD-2")
+        os.remove(self.path("fake/open"))
+        self.do("epic", "pr", "DOD-2", self.body, "--", "true")
+        self.assertEqual(self.calls().count("/pulls -f "), 2)
+
+    def test_a_repair_without_a_named_branch_is_not_labelled(self):
+        self.settings(text="{}")
+        self.do("track", "fix", "DOD", "Repair main", "simple", self.write("p", "Fix it."))
+        self.git("worktree", "add", "-q", "-b", "ticket/dod-1", self.path("solo"), "origin/main")
+        self.write("solo/s.txt", "s\n")
+        self.commit(self.path("solo"), "work")
+        self.finished("DOD-1", self.path("solo"))
+        self.assertNotIn("/labels", self.calls())
+
+    def test_a_refused_label_is_added_on_the_next_run(self):
+        self.do("track", "fix", "DOD", "Repair integration in origin", "simple", self.write("p", "Fix it."))
+        self.git("worktree", "add", "-q", "-b", "ticket/dod-1", self.path("solo"), "origin/integration")
+        self.write("solo/s.txt", "s\n")
+        self.commit(self.path("solo"), "work")
+        self.write("fake/refuse-label", "")
+        self.finished("DOD-1", self.path("solo"), code=2)
+        self.assertNotIn("stage: pr-open", self.do("track", "brief", "DOD-1"))
+        self.do("land", cwd=self.path("solo"))
+        self.assertIn("stage: pr-open", self.do("track", "brief", "DOD-1"))
+        self.assertEqual(self.calls().count("/pulls -f "), 1)
+        self.assertEqual(self.calls().count("/issues/1/labels -f labels[]=integration-fix"), 2)
 
 
 class Target(Named):
@@ -979,12 +1073,18 @@ class Target(Named):
         self.assertIn("DOD-1", self.do("track", "fix", "DOD", "Repair integration in origin", "simple", plan))
         self.assertIsNone(self.linear.issues["DOD-1"]["parent"])
         self.assertIn("stage: planned, complexity: simple", self.do("track", "brief", "DOD-1"))
+        self.assertIn("integration-fix", self.labels("DOD-1"))
         self.assertIn("already filed under DOD: DOD-1", self.do("track", "fix", "dod", "Repair integration in origin", "simple", plan, code=1))
         self.do("track", "stage", "DOD-1", "delivering")
         self.do("track", "fix", "DOD", "Repair integration in origin", "simple", plan, code=1)
         self.do("track", "stage", "DOD-1", "merged")
         self.assertIn("DOD-2", self.do("track", "fix", "DOD", "Repair integration in origin", "simple", plan))
         self.do("track", "fix", "NOPE", "Repair integration in origin", "simple", plan, code=2)
+        self.do("track", "fix", "DOD-1", "Fix the epic's CI", "simple", plan)
+        self.assertNotIn("integration-fix", self.labels("DOD-3"))
+
+    def labels(self, ticket):
+        return [self.linear.labels[x] for x in self.linear.issues[ticket]["labels"]]
 
 
 class Lanes(Base):
@@ -1036,6 +1136,7 @@ class Lanes(Base):
         self.assertIn("ticket is pr-open", self.lane("wait", "DOD-1"))
         self.assertEqual(open(self.path("fake/base")).read().strip(), before[1])
         self.assertIn("-f base=integration", self.calls())
+        self.assertIn("/issues/1/labels -f labels[]=integration-fix", self.calls())
         self.assertEqual((self.tip("main"), self.tip("integration")), before)
 
     def test_unfinished_work_is_kept_and_picked_up(self):

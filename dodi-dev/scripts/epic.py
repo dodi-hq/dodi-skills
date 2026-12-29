@@ -9,7 +9,8 @@
                                   open the pull request. COMMAND is for a repository with no "ci" command, as
                                   in ci.py. Exit 0 opened, 1 refused (conflict, failed check), 10 still
                                   checking, run the same command again
-  epic.py checks EPIC             wait for the pull request's CI. Exit 0 green, 1 failing, 10 still running
+  epic.py checks EPIC             wait for the pull request's CI. Exit 0 green, 1 failing, 10 still running. Into
+                                  merge_into, only the commit status "Quick check (<that branch>)" counts
   epic.py close EPIC              after the person merged it: mark the epic done, delete its branch and remove its folder
   epic.py target                  where pull requests go, and what the full run last said about that branch.
                                   Exit 1 when it is red, with the line that files the repair
@@ -225,8 +226,13 @@ def none_yet(head):
     return (time.time() - first) / 60
 
 
-def results(repo, sha):
-    """(name, result) of every check on a commit; one name can report twice."""
+def statuses(repo, sha):
+    """(context, state) of the newest commit status of each context."""
+    return [(r["context"], r["state"].upper()) for r in gh("commits/%s/status?per_page=100" % sha, cwd=repo)["statuses"]]
+
+
+def check_runs(repo, sha):
+    """(name, result) of every check run on a commit; one name can report twice."""
     rows, page = [], 1
     while True:
         got = gh("commits/%s/check-runs?per_page=100&page=%d" % (sha, page), cwd=repo)
@@ -234,7 +240,12 @@ def results(repo, sha):
         if len(rows) >= got["total_count"] or not got["check_runs"]:
             break
         page += 1
-    return rows + [(r["context"], r["state"].upper()) for r in gh("commits/%s/status?per_page=100" % sha, cwd=repo)["statuses"]]
+    return rows
+
+
+def results(repo, sha):
+    """(name, result) of every check on a commit, run or status."""
+    return check_runs(repo, sha) + statuses(repo, sha)
 
 
 def full_run(rules):
@@ -242,11 +253,28 @@ def full_run(rules):
     return rules.get("full_run") if rules.get("merge_into") else None
 
 
-def judge(repo, pr, base, head, state):
-    """(exit code, what to say) for the epic's own checks."""
-    url = pr["html_url"]
+def conflicting(repo, pr, base):
+    """(1, what to say) when GitHub cannot merge the pull request, else None."""
     if gh("pulls/%d" % pr["number"], cwd=repo).get("mergeable_state") == "dirty":
-        return 1, "%s conflicts with %s; run epic.py sync" % (url, base)
+        return 1, "%s conflicts with %s; run epic.py sync" % (pr["html_url"], base)
+    return None
+
+
+def judge_quick(url, name, head, state):
+    """(exit code, what to say) from the quick check's status alone; state is None before it is posted."""
+    if state in RED:
+        return 1, "failing on %s: %s" % (url, name)
+    if state == "SUCCESS":
+        return 0, "green: %s" % url
+    if state:
+        return 10, "%s is %s on %s; run the same command again" % (name, state.lower(), url)
+    if none_yet(head) > 5:  # pending all the same: the driver reads this on each call
+        return 10, "%s is still missing on %s after 5 minutes; find out why the quick check has not started" % (name, url)
+    return 10, "no %s on %s yet; run the same command again" % (name, url)
+
+
+def judge(repo, url, head, state):
+    """(exit code, what to say) from every check on the commit."""
     bad = sorted({n for n, s in state if s in RED + ("CANCELLED",)})
     good = [n for n, s in state if s in ("SUCCESS", "NEUTRAL", "SKIPPED")]
     if bad:
@@ -265,8 +293,14 @@ def checks(repo, branch, named, whole):
         existing(repo, branch, named, pr)
         head = fetch(repo, branch)
         # Until GitHub catches up with the last push, the pull request shows an older commit's results.
-        state = results(repo, head) if pr["head"]["sha"] == head else []
-        code, said = judge(repo, pr, base, head, [(n, s) for n, s in state if n != whole])
+        current = pr["head"]["sha"] == head
+        posted = statuses(repo, head) if current else []
+        state = check_runs(repo, head) + posted if current else []
+        verdict = conflicting(repo, pr, base)
+        if not verdict and base == named and base != default_branch(repo):  # merge_into: its quick check alone
+            name = "Quick check (%s)" % base
+            verdict = judge_quick(pr["html_url"], name, head, dict(posted).get(name))
+        code, said = verdict or judge(repo, pr["html_url"], head, [(n, s) for n, s in state if n != whole])
         if code != 10 or time.time() >= end:
             print(said)
             if any(n == whole and s != "SUCCESS" for n, s in state):  # the merge branch's state, not this epic's

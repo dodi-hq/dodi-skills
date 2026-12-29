@@ -29,8 +29,8 @@ DodiHome's development workflow for Claude Code, Codex and Grok Build. You appro
   | Key | Meaning | Read from |
   | --- | --- | --- |
   | `ci` | The short check a lane runs before it lands, and `epic.py pr` runs on the epic before it opens its pull request. `{base}` becomes the branch to compare with. The full test set is GitHub's | The ticket's worktree, or the synced epic |
-  | `merge_into` | Optional. The branch pull requests go to. It must exist on origin. Without it, the default branch | origin's default branch |
-  | `full_run` | Optional, with `merge_into`. The one check or commit status that carries the full run's verdict on that branch. `epic.py target` reads it | origin's default branch |
+  | `merge_into` | Optional. The branch pull requests go to. It must exist on origin. Without it, the default branch. The repository must post the commit status `Quick check (<merge_into>)` on pull requests into that branch (`Quick check (integration)`, say): `epic.py checks` reads only that there, and every check anywhere else | origin's default branch |
+  | `full_run` | Optional, with `merge_into`. The one check or commit status that carries the full run's verdict on that branch. `epic.py target` reads it. The pull request for a red full run's repair gets the label `integration-fix`, which the repository's hold must let through | origin's default branch |
 
   Epics start from the default branch, sync with the `merge_into` branch before every lane starts and again just before their pull request, and are finished when you merge them into it. A ticket with no epic starts from it and goes to it. A pull request that is already open keeps its own target.
 

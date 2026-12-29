@@ -3,7 +3,7 @@
 
 An epic's ticket is squashed onto its epic branch. A ticket with no epic gets a pull request to the branch the
 repository names (merge_into in .dodi-dev.json, else the default branch), which only the person merges. Nothing
-here ever writes to either.
+here ever writes to either. A red full run's repair gets the label integration-fix on a pull request to merge_into.
 Needs every code review and a CI pass on this exact commit.
 Exit: 0 landed; 1 refused (the reason is printed); 4 a conflict is waiting in the worktree: resolve it, finish
 the rebase or merge, then run ci.py, review.py and land.py again; 5 brought up to date: run ci.py, then land.py.
@@ -35,10 +35,12 @@ def latest_pr(cwd, branch, base, state="all"):
     return found[0] if found else None
 
 
-def open_pr(cwd, branch, base, title, body):
-    """The branch's open pull request, created when there is none."""
+def open_pr(cwd, branch, base, title, body, labels=()):
+    """The branch's open pull request, created when there is none, with these labels added."""
     pr = latest_pr(cwd, branch, base, "open") or gh(
         "pulls", "-f", "head=" + branch, "-f", "base=" + base, "-f", "title=" + title, "-f", "body=" + body, cwd=cwd)
+    if labels:  # GitHub's create call takes none
+        gh("issues/%d/labels" % pr["number"], *[a for name in labels for a in ("-f", "labels[]=" + name)], cwd=cwd)
     return pr["html_url"]
 
 
@@ -92,7 +94,9 @@ def run(argv):
                 if pushed and not holds(cwd, branch, pushed):
                     raise Stop("origin/%s has commits this branch does not; merge them in first" % branch)
                 git("push", "--quiet", "--force-with-lease=%s:%s" % (branch, pushed or ""), "origin", "HEAD:refs/heads/" + branch, cwd=cwd)
-                url = open_pr(cwd, branch, target, "%s: %s" % (ticket, item["title"]), "Part of %s\n\nReviews are on the ticket." % ticket)
+                repair = track.REPAIR in track.labels(item) and target != default_branch(repo)  # nothing holds the default branch
+                url = open_pr(cwd, branch, target, "%s: %s" % (ticket, item["title"]), "Part of %s\n\nReviews are on the ticket." % ticket,
+                              [track.REPAIR] if repair else [])
                 track.set_stage(ticket, "pr-open")
                 print("ready for the person to merge: " + url)
                 return 0
