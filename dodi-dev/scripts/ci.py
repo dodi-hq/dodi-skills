@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Run the selective CI for the ticket in this worktree, and remember the result for land.py.
+"""Run the repository's short check on the ticket in this worktree, and remember the result for land.py.
 
-  ci.py                  the repository's own selector: the "ci" command in its .dodi-dev.json
+  ci.py                  the "ci" command in the worktree's .dodi-dev.json
   ci.py -- COMMAND...    this command, for a repository without one
 
 {base} in the command becomes the branch the ticket lands on. One run at a time on this machine.
@@ -52,13 +52,13 @@ def run(argv):
         raise Stop("commit your changes first; CI must test what lands")
     head = git("rev-parse", "HEAD", cwd=cwd)
     command = " ".join(argv[1:]) if len(argv) == 2 else shlex.join(argv[1:])
-    selector = (read_json(os.path.join(cwd, ".dodi-dev.json")) or {}).get("ci")
-    if command and selector:
-        raise Stop("this repository names its own CI selector; run ci.py with no command")
+    own = (read_json(os.path.join(cwd, ".dodi-dev.json")) or {}).get("ci")
+    if command and own:
+        raise Stop("this repository names its own short check; run ci.py with no command")
     if not command:
-        command = selector
+        command = own
         if not command:
-            raise Stop("this repository names no CI selector; pass the commands for the areas you touched: ci.py -- COMMAND", 2)
+            raise Stop("this repository names no short check; pass the tests closest to the change: ci.py -- COMMAND", 2)
     branch, _ = review.base_of(track.issue(ticket), main_checkout(cwd))
     command = command.replace("{base}", "origin/" + branch)
     folder = home("ci", ticket, "%s-%s" % (head[:12], hashlib.sha256(command.encode()).hexdigest()[:8]))

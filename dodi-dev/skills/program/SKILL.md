@@ -11,10 +11,10 @@ You are the program manager, one level above the epic drivers. Stay thin: never 
 
 ## Loop
 
-1. Run `track.py epics PROJECT`.
+1. Run `track.py epics PROJECT`, and `epic.py target` in the repository. If the full run is red, handle it as `drive` describes under A red full run.
 2. For each epic it lists as `approve`, show the person its scope and ask, as `brainstorm` describes under Gate 1. If earlier epics changed what it should be, update its description first and say what changed.
 3. For each `start` or `resume` epic, start its driver as its own session: `claude --bg "Use the dodi-dev:drive skill for EPIC"` in the repository, or your harness's equivalent. If you cannot start one, give the person that line to run.
-4. When the person has merged an epic's pull request, run `epic.py close EPIC`, then go back to 1. Epics that waited on it can now start.
+4. When the person has merged an epic's pull request, the epic is finished, whatever the full run says later: run `epic.py close EPIC`, then go back to 1. Epics that waited on it can now start.
 5. When nothing can move without the person, say exactly what you need from them and end the turn.
 
 A `running` epic already has a driver, so never start a second. If its driver was last seen over 30 minutes ago, check that its session still exists.
@@ -27,4 +27,4 @@ One line per epic: where it stands, and what it waits for. Lead with anything th
 
 ## Never
 
-Never merge a pull request to the default branch, and never approve scope yourself.
+Never merge a pull request to the default branch or to the branch `epic.py target` names, and never approve scope yourself.

@@ -24,7 +24,7 @@ Scripts are in `${CLAUDE_PLUGIN_ROOT}/scripts/`; run any of them with `--help` f
 | One area, several tickets, ships together | an epic |
 | Several parts that can each ship on their own | a program: one Linear project holding several epics |
 
-Prefer epics that merge to the default branch every few days over one long-lived branch.
+Prefer epics that merge every few days over one long-lived branch.
 
 ## File it
 

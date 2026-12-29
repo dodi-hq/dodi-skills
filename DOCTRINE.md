@@ -4,7 +4,7 @@ Read this before changing the plugin. It says what the design protects and why, 
 
 ## The design in one page
 
-- **Two human gates.** The person approves an epic's scope, and the person merges to the default branch. Everything between runs without them. The exceptions are a decision only they can make and a step an agent cannot do. A missing test account is something to set up, not a reason to hand over the test. Nothing in the plugin merges to a default branch, and `hook-gate2-guard.sh` blocks it for the repositories in `KPR_GATE2_REPOS`.
+- **Two human gates.** The person approves an epic's scope, and the person merges into the branch the repository names (`merge_into` in its `.dodi-dev.json`, else the default branch). Everything between runs without them. The exceptions are a decision only they can make and a step an agent cannot do. A missing test account is something to set up, not a reason to hand over the test. Nothing in the plugin merges into that branch or a default branch, and `hook-gate2-guard.sh` blocks it for the repositories in `KPR_GATE2_REPOS`.
 - **Linear and git are the record.** A decision, plan, review or status that exists only in a chat or a local file does not count. Files under `~/.dodi-dev` are logs, running processes and results that can be produced again.
 - **The driver is a project manager.** It never does a ticket's work. Each lane is its own Claude session, started by `lane.py`, so one ticket's detail never fills the driver's context. There is no handoff process: the harness compacts, and a new session starts from Linear.
 - **A different vendor reviews.** `review.py` picks a reviewer whose vendor is not the writer's. Its approval is tied to the exact plan text or code change it read.

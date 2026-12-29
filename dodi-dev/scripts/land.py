@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Land the finished ticket in this worktree. Run it in the worktree, with no arguments.
 
-An epic's ticket is squashed onto its epic branch. A ticket with no epic gets a pull request to the default
-branch, which only the person merges. Nothing here ever writes to the default branch.
+An epic's ticket is squashed onto its epic branch. A ticket with no epic gets a pull request to the branch the
+repository names (merge_into in .dodi-dev.json, else the default branch), which only the person merges. Nothing
+here ever writes to either.
 Needs every code review and a CI pass on this exact commit.
 Exit: 0 landed; 1 refused (the reason is printed); 4 a conflict is waiting in the worktree: resolve it, finish
 the rebase or merge, then run ci.py, review.py and land.py again; 5 brought up to date: run ci.py, then land.py.
@@ -16,8 +17,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ci  # noqa: E402
 import review  # noqa: E402
 import track  # noqa: E402
-from common import (Lock, Stop, default_branch, dirty, fetch, follow, git, holds, home, is_ancestor, main, main_checkout, patch_id,  # noqa: E402
-                    write_json)
+from common import (Lock, Stop, default_branch, dirty, fetch, follow, git, holds, home, is_ancestor, main, main_checkout, merge_branch,  # noqa: E402
+                    patch_id, write_json)
 
 
 def gh(path, *args, cwd):
@@ -42,9 +43,8 @@ def open_pr(cwd, branch, base, title, body):
 
 
 def bring_up_to_date(cwd, repo, target, tip):
-    """Put the ticket on top of the target's tip. A branch that merges the default branch is merged, never rebased."""
-    upstream = fetch(repo, default_branch(repo))
-    how = ["merge", "--no-edit", tip] if carries(cwd, upstream, tip) else ["rebase", tip]
+    """Put the ticket on top of the target's tip. A branch that merges another branch in is merged, never rebased."""
+    how = ["merge", "--no-edit", tip] if carries(cwd, repo, tip) else ["rebase", tip]
     p = git(*how, cwd=cwd, ok=None, raw=True)
     if p.returncode:
         files = git("diff", "--name-only", "--diff-filter=U", cwd=cwd)
@@ -56,10 +56,11 @@ def bring_up_to_date(cwd, repo, target, tip):
     return 5
 
 
-def carries(cwd, upstream, tip):
-    """The branch brings default-branch commits the epic does not have yet: a sync ticket."""
-    base = git("merge-base", upstream, "HEAD", cwd=cwd)
-    return not is_ancestor(base, tip, cwd)
+def carries(cwd, repo, tip):
+    """The branch brings commits of the merge or default branch that the target does not have yet: a sync ticket."""
+    upstreams = {fetch(repo, b) for b in (merge_branch(repo), default_branch(repo))}
+    shared = [b for u in upstreams for b in git("merge-base", "--all", u, "HEAD", cwd=cwd).splitlines()]
+    return not all(is_ancestor(b, tip, cwd) for b in shared)
 
 
 def run(argv):
@@ -95,9 +96,9 @@ def run(argv):
                 track.set_stage(ticket, "pr-open")
                 print("ready for the person to merge: " + url)
                 return 0
-            if not target.startswith("epic/") or target == default_branch(repo):
+            if not target.startswith("epic/") or target in (merge_branch(repo), default_branch(repo)):
                 raise Stop("refusing to write to %s" % target, 2)
-            parents = ["-p", tip] + (["-p", head] if carries(cwd, fetch(repo, default_branch(repo)), tip) else [])
+            parents = ["-p", tip] + (["-p", head] if carries(cwd, repo, tip) else [])
             landed = git("commit-tree", head + "^{tree}", *parents, "-m", "%s: %s" % (ticket, item["title"]), "-m", mark, cwd=cwd)
             git("push", "--quiet", "origin", "%s:refs/heads/%s" % (landed, target), cwd=cwd)  # refused if the branch moved
             if not is_ancestor(landed, fetch(repo, target), cwd):

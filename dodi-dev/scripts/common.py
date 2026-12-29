@@ -140,6 +140,37 @@ def fetch(repo, branch):
     return git("rev-parse", "refs/remotes/origin/" + branch, cwd=repo)
 
 
+def repo_settings(repo):
+    """The repository's .dodi-dev.json as origin's default branch has it, so every branch gets the same policy."""
+    name, branch = ".dodi-dev.json", default_branch(repo)
+    commit = fetch(repo, branch)
+    if not commit:
+        raise Stop("origin has no branch %s" % branch, 2)
+    if not git("ls-tree", "--full-tree", commit, "--", name, cwd=repo):
+        return {}
+    where = "%s on origin's %s" % (name, branch)
+    try:
+        found = json.loads(git("show", "%s:%s" % (commit, name), cwd=repo))
+    except ValueError as e:
+        raise Stop("%s is not JSON: %s" % (where, e), 2)
+    if not isinstance(found, dict):
+        raise Stop("%s is not a JSON object" % where, 2)
+    for key in ("merge_into", "full_run"):
+        if key in found and not (isinstance(found[key], str) and found[key].strip()):
+            raise Stop("%s: %s must be a non-empty string" % (where, key), 2)
+    if found.get("merge_into", "").startswith(("epic/", "ticket/")):
+        raise Stop("%s: merge_into cannot be an epic or ticket branch (%s)" % (where, found["merge_into"]), 2)
+    return found
+
+
+def merge_branch(repo, rules=None):
+    """The branch pull requests go to, up to date with origin: the one merge_into names, else the default branch."""
+    named = (repo_settings(repo) if rules is None else rules).get("merge_into")
+    if named and not fetch(repo, named):
+        raise Stop("origin has no branch %s, which merge_into in .dodi-dev.json names" % named, 2)
+    return named or default_branch(repo)
+
+
 def is_ancestor(a, b, cwd):
     return git("merge-base", "--is-ancestor", a, b, cwd=cwd, ok=(0, 1), raw=True).returncode == 0
 
