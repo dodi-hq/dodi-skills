@@ -361,4 +361,66 @@ hcase "$ENT" "GH_HOST=github.com gh pr merge https://$ENT/acme/protected/pull/7"
 [[ "$(PATH="$hb:$PATH" BASE_GITHUB=main BASE_ENTERPRISE=epic/x cmdgate 'gh pr merge 7' "$repo")" -eq 2 ]] || fail "r3: the bare number in the protected checkout"
 [[ "$(cat "$GH_STUB_LOG")" == "pr view 7 --repo github.com/acme/protected --json baseRefName,url" ]] || fail "r3: bare-number lookup args: $(cat "$GH_STUB_LOG")"
 
+# 8. A repository can name the branch a person merges into (merge_into in the
+#    .dodi-dev.json of its default branch): blocked like main/master. This stub
+#    answers both calls: the PR's base from GH_STUB_BASE, the file from FILE_*.
+nb="$tmp/namedbin"
+mkdir -p "$nb"
+cat >"$nb/gh" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >>"$GH_STUB_LOG"
+if [[ "$1" == api ]]; then
+  [[ -z "$FILE_ERR" ]] || printf '%s\n' "$FILE_ERR" >&2
+  printf '%s' "$FILE_OUT"
+  exit "$FILE_RC"
+fi
+while [ $# -gt 0 ]; do
+  case "$1" in --repo) repo="$2"; shift ;; esac
+  shift
+done
+echo "{\"baseRefName\":\"$GH_STUB_BASE\",\"url\":\"https://$repo/pull/7\"}"
+STUB
+chmod +x "$nb/gh"
+named() {  # <base> <file content> [gh exit] [gh stderr] [command] -> rc
+  local cmd="${5:-gh pr merge 7 -R acme/protected}"
+  : >"$GH_STUB_LOG"
+  PATH="$nb:$PATH" GH_STUB_BASE="$1" FILE_OUT="$2" FILE_RC="${3:-0}" FILE_ERR="${4:-}" cmdgate "$cmd"
+}
+missing='gh: Not Found (HTTP 404)'
+file='{"ci": "x", "merge_into": "integration", "full_run": "full"}'
+nofile='{"message":"Not Found","status":"404"}'
+unnamed='{"ci": "x"}'
+[[ "$(named integration "$file")" -eq 2 ]] || fail "named: a merge into the merge_into branch blocks"
+grep -q "this PR targets 'integration'.*merge_into" "$tmp/err" || fail "named: the block names the branch: $(cat "$tmp/err")"
+grep -q -- "^api --hostname github.com .*repos/acme/protected/contents/.dodi-dev.json$" "$GH_STUB_LOG" || fail "named: the file is read from the target: $(cat "$GH_STUB_LOG")"
+[[ "$(named trial "$file")" -eq 0 ]] || fail "named: another branch passes: $(cat "$tmp/err")"
+[[ "$(named integration "$unnamed")" -eq 0 ]] || fail "named: a file without merge_into names no branch: $(cat "$tmp/err")"
+[[ "$(named integration "$nofile" 1 "$missing")" -eq 0 ]] || fail "named: a repository without the file names no branch: $(cat "$tmp/err")"
+# main and master stay blocked whatever the file says, and an epic branch never needs it
+for base in main master; do
+  [[ "$(named "$base" "$file")" -eq 2 ]] || fail "named: $base stays blocked"
+done
+[[ "$(named epic/dod-1 '' 1 'gh: Server Error (HTTP 500)')" -eq 0 ]] || fail "named: an epic branch passes: $(cat "$tmp/err")"
+if grep -q '^api ' "$GH_STUB_LOG"; then fail "named: an epic branch needs no second call"; fi
+# every other answer fails closed
+unread() {  # <label> <file content> [gh exit] [gh stderr]
+  [[ "$(named trial "$2" "${3:-0}" "${4:-}")" -eq 2 ]] || fail "named: $1 must block"
+  grep -q "could not read merge_into" "$tmp/err" || fail "named: $1: not the fail-closed block: $(cat "$tmp/err")"
+}
+unread "a server error" '' 1 'gh: Server Error (HTTP 500)'
+unread "a refused login" '' 1 'gh: Bad credentials (HTTP 401)'
+unread "a failure that says nothing" '' 1
+unread "a 404 for want of a scope" "$nofile" 1 "$missing"$'\ngh: This API operation needs the "repo" scope.'
+unread "bad JSON" '{'
+unread "an empty answer" ''
+unread "a list" '["integration"]'
+for value in 1 null true '["integration"]' '""' '" "'; do
+  unread "merge_into $value" '{"merge_into": '"$value"'}'
+done
+# the lookup goes to the target's own host; an unprotected repository is never looked up
+[[ "$(named integration "$file" 0 '' "gh pr merge https://$ENT/acme/protected/pull/7")" -eq 2 ]] || fail "named: another host's repository"
+grep -q -- "^api --hostname $ENT " "$GH_STUB_LOG" || fail "named: the lookup names the target's host: $(cat "$GH_STUB_LOG")"
+[[ "$(named integration "$file" 0 '' 'gh pr merge 7 -R acme/free')" -eq 0 ]] || fail "named: an unprotected repository is untouched"
+[[ ! -s "$GH_STUB_LOG" ]] || fail "named: an unprotected repository is looked up: $(cat "$GH_STUB_LOG")"
+
 echo "hook-gate2-guard tests ok"

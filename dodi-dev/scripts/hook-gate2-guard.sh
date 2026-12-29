@@ -10,7 +10,11 @@
 # is out of scope and allowed — this guard must never block merges in
 # unprotected repos.
 #
-# In scope, blocks any `gh pr merge` whose PR targets main/master. Fails
+# In scope, blocks any `gh pr merge` whose PR targets main/master, or the
+# branch that `merge_into` names in the .dodi-dev.json of the repository's
+# default branch: a person's merge there is the approval to ship. An epic/...
+# base is allowed without reading that file; a repository without the file
+# names no such branch, and any other failure to read it blocks. Fails
 # CLOSED: the merge is blocked whenever the hook payload cannot be parsed for
 # a merge-shaped command, the target repository cannot be determined, or the
 # PR's base branch cannot be verified against the target repository. The base
@@ -941,9 +945,10 @@ in_scope() {
 }
 
 # check_base <host/owner/name> <ref> : block unless the PR's base, read pinned
-# to the scoped repository on its host, is verified and is not main/master.
+# to the scoped repository on its host, is verified and is neither main/master
+# nor the branch the repository's merge_into names.
 check_base() {
-  local target="$1" pr_ref="$2" host owner_repo view_json base
+  local target="$1" pr_ref="$2" host owner_repo view_json base named
   host="${target%%/*}"
   owner_repo="${target#*/}"
   case "$pr_ref" in
@@ -995,8 +1000,36 @@ PY
   fi
 
   if [[ -z "$base" ]]; then
-    block "could not verify the PR's base branch for '$command' in Gate-2-protected repo '$target' (gh failed, or resolved a different host/repo/PR — check the active gh account with 'gh auth status'). Merges fail closed — verify the PR targets an epic branch (not main/master) with 'gh pr view <pr> --repo $target --json baseRefName', then retry."
+    block "could not verify the PR's base branch for '$command' in Gate-2-protected repo '$target' (gh failed, or resolved a different host/repo/PR — check the active gh account with 'gh auth status'). Merges fail closed — verify the PR targets an epic branch (not main/master or the repository's merge_into branch) with 'gh pr view <pr> --repo $target --json baseRefName', then retry."
   fi
+
+  [[ "$base" == epic/* ]] && return 0
+  # `ok:<branch>` (empty when the repository names none), or nothing when the
+  # file could not be read. Only gh's plain 404 means there is no file: with a
+  # hint about missing scopes behind it, the file may exist.
+  named="$(HOST="$host" REPO="$owner_repo" python3 - <<'PY' 2>/dev/null
+import json, os, re, subprocess
+p = subprocess.run(["gh", "api", "--hostname", os.environ["HOST"], "-H", "Accept: application/vnd.github.raw+json",
+                    "repos/%s/contents/.dodi-dev.json" % os.environ["REPO"]],
+                   stdin=subprocess.DEVNULL, capture_output=True, text=True)
+if p.returncode:
+    if re.fullmatch(r"gh: .*\(HTTP 404\)", p.stderr.strip()):
+        print("ok:")
+    raise SystemExit(0)
+d = json.loads(p.stdout)
+if isinstance(d, dict):
+    into = d.get("merge_into", "")
+    if "merge_into" not in d or (isinstance(into, str) and into.strip()):
+        print("ok:" + into.strip())
+PY
+)" || named=""
+  if [[ "$named" != ok:* ]]; then
+    block "could not read merge_into from .dodi-dev.json on the default branch of Gate-2-protected repo '$target', so '$base' may be the branch only a human merges into. Merges fail closed — check the active gh account with 'gh auth status' and that the file is valid, then retry."
+  fi
+  if [[ "$base" == "${named#ok:}" ]]; then
+    block "this PR targets '$base' in Gate-2-protected repo '$target', the branch its .dodi-dev.json names in merge_into. Only a human merges into it (Gate 2). No automation may merge it."
+  fi
+  return 0
 }
 
 # Every invocation is checked; the first that blocks ends the hook. The
