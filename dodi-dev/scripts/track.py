@@ -13,7 +13,8 @@
   track.py rate TICKET COMPLEXITY       change the rating: simple, standard or complex
   track.py fix EPIC|TEAM TITLE COMPLEXITY FILE
                                         file a repair ticket whose plan is FILE, ready to deliver. With a team key
-                                        such as DOD it belongs to no epic; refused while one with this title is open
+                                        such as DOD it belongs to no epic; refused while one with this title is open. That
+                                        form is for a red full run, so it labels the ticket integration-fix
   track.py claim EPIC [--take-over]     this machine drives the epic in this repository, which is printed; refused
                                         while another machine does, or from another repository than before
 
@@ -35,6 +36,7 @@ from common import (TICKET, Stop, home, lane_live, linear, main, main_checkout, 
                     write_json)
 
 APPROVED, PLANNED, HUMAN, EPIC = "epic-signed-off", "ready-to-implement", "pending-human", "epic"
+REPAIR = "integration-fix"  # on a red full run's repair ticket and its pull request: the repository's hold lets it through
 TEAM = re.compile(r"[A-Z][A-Z0-9]*")
 KINDS = ("plan", "decision", "question", "ruling", "note")
 # Stage -> the state names to use, in order, and the state type to fall back on.
@@ -341,7 +343,8 @@ def fix(owner, title, level, path):
                                                 {"team": team["id"], "title": title, "closed": CLOSED}, owner)["issues"]["nodes"]]
     if same:
         raise Stop("an open ticket with that title is already filed under %s: %s" % (owner, same[0]))
-    new = {"teamId": team["id"], "title": title, "labelIds": [label_id("complexity:" + level, team)],
+    names = ["complexity:" + level] + ([] if parent else [REPAIR])
+    new = {"teamId": team["id"], "title": title, "labelIds": [label_id(n, team) for n in names],
            "description": "Repair found while finishing %s." % owner if parent else "Repair for a red full run. It belongs to no epic."}
     if parent:
         new["parentId"] = parent["id"]
