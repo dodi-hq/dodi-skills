@@ -22,6 +22,7 @@ Scripts are in `${CLAUDE_PLUGIN_ROOT}/scripts/`. Trust their answers and do not 
 
 1. `track.py ready EPIC` lists every open ticket with what to do now.
 2. Start lanes from the top of the list: `lane.py start TICKET deliver` for `deliver`, `lane.py start TICKET mature` for `mature`, and the lane named in brackets for `resume`. Delivery comes first because it unblocks others. Go on until `lane.py` says there is no room; it checks the machine, so there is no fixed number of lanes.
+   - `lane.py start` first brings the epic branch up to date with the branch its pull request goes to. If that conflicts, file the repair with the line it prints, title unchanged, start its lane, and hold the epic's other new lanes until it has landed.
 3. `lane.py wait EPIC` in the background. It returns when a lane ends, when a busy machine has room again, or after a while with how long each lane has been quiet.
 4. Handle each lane that ended, then go back to 1.
 
@@ -46,9 +47,9 @@ Work is not a question. Do not hand a check to the person because a ticket or th
 
 When every ticket is merged:
 
-1. `epic.py sync EPIC`. If it reports a conflict, file a repair ticket as it says and return to the loop.
+1. `epic.py sync EPIC`. If it reports a conflict, file the repair with the line it prints and return to the loop.
 2. Have subagents run every check the plans list that is not automated, on the epic branch. File what fails as a repair, as in step 4.
-3. Write the pull request text: what the epic ships, risks, migrations, how it was tested and what was seen, and every decision that changed since the scope was approved. Then `epic.py pr EPIC FILE`.
+3. Write the pull request text: what the epic ships, risks, migrations, how it was tested and what was seen, and every decision that changed since the scope was approved. Then `epic.py pr EPIC FILE` in the background, and again while it exits 10: it syncs once more and runs the short check on the result before it opens anything. File a conflict as in step 1 and a failed check as in step 4. In a repository with no short check, have a subagent choose the tests closest to the epic's change and pass them after `--`.
 4. `epic.py checks EPIC` until it is green or failing. For a failure, have a subagent find the cause, file it with `track.py fix EPIC TITLE COMPLEXITY FILE`, rated with the table in the `assess` skill, and return to the loop: the repair gets the same reviews. After two failed repairs of the same check, ask the person.
 5. Run `epic.py target`, also whenever `epic.py checks` says merges are held. If it is red, see below.
 6. When the epic's checks are green, give the person the link. **Gate 2: only they merge it.** Never merge it, enable auto-merge, or push to the branch it goes to or to the default branch.

@@ -28,11 +28,11 @@ DodiHome's development workflow for Claude Code, Codex and Grok Build. You appro
 
   | Key | Meaning | Read from |
   | --- | --- | --- |
-  | `ci` | The short check a lane runs before it lands. `{base}` becomes the branch to compare with. The full test set is GitHub's | The ticket's worktree |
+  | `ci` | The short check a lane runs before it lands, and `epic.py pr` runs on the epic before it opens its pull request. `{base}` becomes the branch to compare with. The full test set is GitHub's | The ticket's worktree, or the synced epic |
   | `merge_into` | Optional. The branch pull requests go to. It must exist on origin. Without it, the default branch | origin's default branch |
   | `full_run` | Optional, with `merge_into`. The one check or commit status that carries the full run's verdict on that branch. `epic.py target` reads it | origin's default branch |
 
-  Epics start from the default branch, sync with the `merge_into` branch just before their pull request, and are finished when you merge them into it. A ticket with no epic starts from it and goes to it. A pull request that is already open keeps its own target.
+  Epics start from the default branch, sync with the `merge_into` branch before every lane starts and again just before their pull request, and are finished when you merge them into it. A ticket with no epic starts from it and goes to it. A pull request that is already open keeps its own target.
 
 ## Folders
 
@@ -43,6 +43,7 @@ The main checkout stays on the default branch. Every other branch gets its own w
 | `../<repo>-epic-DOD-1` | The epic's branch, updated as each ticket lands. `epic.py close` removes it |
 | `../<repo>-DOD-2` | A ticket being delivered |
 | `../<repo>-mature-DOD-2` | A ticket being matured |
+| `../<repo>-check-DOD-1` | The synced epic while `epic.py pr` checks it. Removed once the result is read |
 
 A folder with uncommitted changes, or commits that are not on origin, is never updated or removed.
 
