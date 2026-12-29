@@ -378,3 +378,8 @@ def alive_lane(state):
 def patience():
     """Seconds to wait inside one call; lane.py raises it for lane sessions."""
     return int(os.environ.get("DODI_WAIT_SECONDS", "90"))
+
+
+def long_wait():
+    """Seconds to wait in a call the driver runs in the background."""
+    return max(patience(), int(os.environ.get("DODI_LANE_WAIT_SECONDS", "1500")))

@@ -4,7 +4,11 @@
   epic.py start EPIC              create origin's epic/<id> from the default branch and its folder,
                                   ../<repo>-epic-<EPIC>, if they are not there; prints both
   epic.py sync EPIC               merge the branch its pull request goes to into the epic branch
-  epic.py pr EPIC BODY_FILE       open the pull request, once every ticket is merged and the branch is in sync
+  epic.py pr EPIC BODY_FILE [-- COMMAND...]
+                                  once every ticket is merged: sync, run the short check on the result, then
+                                  open the pull request. COMMAND is for a repository with no "ci" command, as
+                                  in ci.py. Exit 0 opened, 1 refused (conflict, failed check), 10 still
+                                  checking, run the same command again
   epic.py checks EPIC             wait for the pull request's CI. Exit 0 green, 1 failing, 10 still running
   epic.py close EPIC              after the person merged it: mark the epic done, delete its branch and remove its folder
   epic.py target                  where pull requests go, and what the full run last said about that branch.
@@ -13,13 +17,16 @@
 Pull requests go to merge_into in the default branch's .dodi-dev.json, else to the default branch. An open one
 keeps its own target. Run it anywhere in the repository. It never merges the pull request: only the person does.
 """
+import json
 import os
+import re
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ci  # noqa: E402
 import track  # noqa: E402
-from common import (Lock, Stop, default_branch, fetch, folder, follow, git, home, in_use, is_ancestor, main,  # noqa: E402
+from common import (Lock, Stop, default_branch, end_jobs, fetch, folder, follow, git, home, in_use, is_ancestor, long_wait, main,  # noqa: E402
                     main_checkout, merge_branch, own_worktree, patience, read_json, repo_settings, repository, ticket_id, write_json)
 from land import gh, open_pr  # noqa: E402
 
@@ -63,9 +70,27 @@ def close_folder(repo, epic, branch, tip):
     return True
 
 
+def repairs(epic, title):
+    """Whether a ticket's title is that of the repair for this epic's sync conflict, whatever it merges."""
+    return bool(re.fullmatch("Merge .+ into epic/" + re.escape(epic.lower()), title))
+
+
+def conflict(epic, branch, base, files):
+    """Say what conflicts and how it gets repaired."""
+    print("%s conflicts with %s in:\n%s" % (base, branch, files))
+    filed = [c["identifier"] for c in track.children(epic) if repairs(epic, c["title"]) and track.stage_of(c) not in ("merged", "canceled")]
+    if filed:
+        print("its repair is already filed: %s" % filed[0])
+    else:
+        print('File the repair, with this title:\n  track.py fix %s "Merge %s into %s" COMPLEXITY FILE\n'
+              "Its plan says to merge origin/%s into the ticket branch and keep both intents." % (epic, base, branch, base))
+
+
 def sync(repo, epic, branch, base):
     with Lock("land-%s-%s" % (repo, branch)):
         tip, upstream = fetch(repo, branch), fetch(repo, base)
+        if not tip:
+            raise Stop("origin has no branch %s; run epic.py start %s" % (branch, epic))
         if is_ancestor(upstream, tip, repo):
             print("already in sync with %s" % base)
             return 0
@@ -75,20 +100,29 @@ def sync(repo, epic, branch, base):
         git("worktree", "add", "--quiet", "--detach", tree, tip, cwd=repo)
         try:
             p = git("merge", "--no-edit", "-m", "Merge %s into %s" % (base, branch), upstream, cwd=tree, ok=None, raw=True)
-            if p.returncode:
-                files = git("diff", "--name-only", "--diff-filter=U", cwd=tree)
-                print("%s conflicts with %s in:\n%s\nFile a repair ticket (track.py fix) whose plan says to merge "
-                      "origin/%s into the ticket branch and keep both intents." % (base, branch, files or p.stderr, base))
-                return 1
-            git("push", "--quiet", "origin", "HEAD:refs/heads/" + branch, cwd=tree)
+            files = git("diff", "--name-only", "--diff-filter=U", cwd=tree) if p.returncode else ""
+            if p.returncode and not files:  # a hook or a missing identity, which no repair ticket can fix
+                raise Stop("git merge of %s into %s failed: %s" % (base, branch, (p.stderr or p.stdout).strip()[-500:]), 2)
+            if not files:
+                git("push", "--quiet", "origin", "HEAD:refs/heads/" + branch, cwd=tree)
         finally:
             git("worktree", "remove", "--force", tree, cwd=repo)
-        fetch(repo, branch)
-        left = follow(repo, epic, branch)
+        if not files:
+            fetch(repo, branch)
+            left = follow(repo, epic, branch)
+    if files:
+        conflict(epic, branch, base, files)
+        return 1
     print("merged %s into %s" % (base, branch))
     if left:
         print(left)
     return 0
+
+
+def bring_in(repo, epic):
+    """Merge the branch the epic's pull request goes to into the epic branch. 0, or 1 on a conflict."""
+    branch = "epic/" + epic.lower()
+    return sync(repo, epic, branch, aim(repo, branch, merge_branch(repo))[0])
 
 
 def aim(repo, branch, named):
@@ -111,6 +145,76 @@ def unmerged(repo, epic, branch, pr):
     if not left and pr and pr["merged_at"] and fetch(repo, branch) in (None, pr["head"]["sha"]):
         raise Stop("the person already merged %s; run epic.py close %s" % (pr["html_url"], epic))
     return left
+
+
+def check_command(repo, commit, words, base):
+    """The short check of this commit, its {base} filled in."""
+    name, own = ".dodi-dev.json", None
+    if git("ls-tree", "--full-tree", commit, "--", name, cwd=repo):
+        try:
+            own = (json.loads(git("show", "%s:%s" % (commit, name), cwd=repo)) or {}).get("ci")
+        except (ValueError, AttributeError):
+            raise Stop("%s at %s is not a JSON object" % (name, commit[:12]), 2)
+    return ci.command_for(own, words, "epic.py pr EPIC BODY_FILE").replace("{base}", "origin/" + base)
+
+
+def unread(repo, epic, head, words, base):
+    """Whether a check of this commit with this command is running, or finished and nobody has read it."""
+    try:
+        run = ci.run_folder(epic, head, check_command(repo, head, words, base))
+    except Stop:
+        return False
+    return os.path.exists(run + "/pid") and read_json(home("ci", epic + ".json"), {}).get("folder") != run
+
+
+def checked(repo, epic, branch, base, words):
+    """Sync the epic and run the short check on the result, or pick that run up. (exit code, the commit checked)."""
+    tree = folder(repo, epic, "check")
+    remove = ("worktree", "remove", "--force", tree)
+    there = own_worktree(tree, repo, "")
+    head = fetch(repo, branch)
+    if there and git("rev-parse", "HEAD", cwd=tree) == head and unread(repo, epic, head, words, base):
+        command = check_command(repo, head, words, base)  # no sync: a target that keeps moving would restart it forever
+    else:
+        end_jobs(epic, "ci")
+        if there:
+            git(*remove, cwd=repo)
+        if sync(repo, epic, branch, base):
+            return 1, None
+        head = fetch(repo, branch)
+        command = check_command(repo, head, words, base)
+        if ci.passed(epic, head, command):
+            return 0, head
+        ci.set_aside_commit(epic, head)  # a result must come from the worktree made now
+        git("worktree", "prune", cwd=repo)
+        git("worktree", "add", "--quiet", "--detach", tree, head, cwd=repo)
+    try:
+        code = ci.check(epic, tree, head, command, long_wait())
+    except Stop:
+        git(*remove, cwd=repo)
+        raise
+    if code != 10:
+        git(*remove, cwd=repo)
+    return code, head
+
+
+def pull_request(repo, epic, branch, named, body_file, words):
+    with Lock("pr-%s-%s" % (repo, branch)):  # one call at a time owns the check's worktree and run
+        base, pr = aim(repo, branch, named)
+        left = unmerged(repo, epic, branch, pr)
+        if left:
+            raise Stop("still open: %s" % ", ".join(left))
+        with open(body_file) as f:
+            body = f.read().strip() + "\n\nCloses %s" % epic
+        code, head = checked(repo, epic, branch, base, words)
+        if code:
+            return code
+        if fetch(repo, branch) != head:
+            raise Stop("%s moved during the check; run the same command again" % branch)
+        url = open_pr(repo, branch, base, "%s: %s" % (epic, track.issue(epic)["title"]), body)
+        track.set_stage(epic, "pr-open")
+        print(url)
+    return 0
 
 
 def none_yet(head):
@@ -199,7 +303,10 @@ def target(repo):
 
 def run(argv):
     names = {"start": 1, "sync": 1, "pr": 2, "checks": 1, "close": 1, "target": 0}
-    if not argv or len(argv) - 1 != names.get(argv[0], -1):
+    words = []
+    if argv[:1] == ["pr"] and "--" in argv:
+        argv, words = argv[:argv.index("--")], argv[argv.index("--"):]
+    if not argv or len(argv) - 1 != names.get(argv[0], -1) or len(words) == 1:
         print(__doc__)
         return 0 if argv[:1] in (["-h"], ["--help"]) else 2
     if argv[0] == "target":
@@ -213,6 +320,8 @@ def run(argv):
         raise Stop("%s has no scope approval yet" % epic)
     if cmd == "checks":
         return checks(repo, branch, named, full_run(rules))
+    if cmd == "pr":
+        return pull_request(repo, epic, branch, named, argv[2], words)
     base, pr = aim(repo, branch, named)
     if cmd == "start":
         unmerged(repo, epic, branch, pr)
@@ -225,19 +334,6 @@ def run(argv):
     if cmd == "sync":
         unmerged(repo, epic, branch, pr)
         return sync(repo, epic, branch, base)
-    if cmd == "pr":
-        left = unmerged(repo, epic, branch, pr)
-        if left:
-            raise Stop("still open: %s" % ", ".join(left))
-        if not is_ancestor(fetch(repo, base), fetch(repo, branch), repo):
-            raise Stop("%s is behind %s; run epic.py sync %s first" % (branch, base, epic))
-        item = track.issue(epic)
-        with open(argv[2]) as f:
-            body = f.read().strip() + "\n\nCloses %s" % epic
-        url = open_pr(repo, branch, base, "%s: %s" % (epic, item["title"]), body)
-        track.set_stage(epic, "pr-open")
-        print(url)
-        return 0
     if not existing(repo, branch, named, pr)["merged_at"]:
         raise Stop("%s is not merged; only the person merges it" % pr["html_url"])
     track.set_stage(epic, "merged")
