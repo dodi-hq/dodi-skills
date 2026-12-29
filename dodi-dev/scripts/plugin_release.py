@@ -84,7 +84,7 @@ import sys
 
 REPOSITORY = "dodi-hq/dodi-skills"
 GITHUB_HOST = "github.com"
-IDENTITY = "bot-dodi"
+IDENTITY = "may-dodi"
 TAG_PREFIX = "dodi-dev-v"
 TAGGER = {"name": "dodi-dev plugin-release", "email": "plugin-release@keepur.invalid"}
 MANIFESTS = (
