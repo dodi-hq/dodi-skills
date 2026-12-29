@@ -24,6 +24,7 @@ Scripts are in `${CLAUDE_PLUGIN_ROOT}/scripts/`. When one exits 10 it is still w
 - **Tests:** a line each for **unit**, **integration** and **E2E**: the behaviors it must cover, or the reason this ticket needs none.
   - A change to what people see or click gets an E2E test, unless the plan says why it cannot.
   - A missing test setup is not a reason to leave a type out. Add a step that sets it up.
+  - Never ask a lane for the full test set. Lanes run the repository's short check, and the full set is GitHub's.
   - For what cannot be automated, say how an agent checks it, for example in a browser, and with which account or data.
 - **Risks** and anything deliberately left out.
 

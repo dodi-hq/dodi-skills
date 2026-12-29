@@ -50,5 +50,10 @@ When every ticket is merged:
 2. Have subagents run every check the plans list that is not automated, on the epic branch. File what fails as a repair, as in step 4.
 3. Write the pull request text: what the epic ships, risks, migrations, how it was tested and what was seen, and every decision that changed since the scope was approved. Then `epic.py pr EPIC FILE`.
 4. `epic.py checks EPIC` until it is green or failing. For a failure, have a subagent find the cause, file it with `track.py fix EPIC TITLE COMPLEXITY FILE`, rated with the table in the `assess` skill, and return to the loop: the repair gets the same reviews. After two failed repairs of the same check, ask the person.
-5. When it is green, give the person the link. **Gate 2: only they merge it.** Never merge it, enable auto-merge or push to the default branch.
-6. Once they have merged it, run `epic.py close EPIC` from the main checkout. It removes the epic's folder.
+5. Run `epic.py target`, also whenever `epic.py checks` says merges are held. If it is red, see below.
+6. When the epic's checks are green, give the person the link. **Gate 2: only they merge it.** Never merge it, enable auto-merge, or push to the branch it goes to or to the default branch.
+7. The epic is finished when they have merged that pull request. Do not wait for the full run after that. Run `epic.py close EPIC` from the main checkout. It removes the epic's folder.
+
+## A red full run
+
+The full run tests the branch pull requests go to, so a failure there is never the epic's: do not file it under the epic. If its repair is already filed, or was merged since, wait for that. Otherwise have a subagent find the cause, and file one repair with the line `epic.py target` prints: a fix, or a revert when the cause is plain and the fix is not quick. Then run its delivery lane, `lane.py start REPAIR deliver` and `lane.py wait REPAIR`, and give the person its pull request. Once they have merged it, run `track.py stage REPAIR merged`.

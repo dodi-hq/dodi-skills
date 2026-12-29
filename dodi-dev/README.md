@@ -1,6 +1,6 @@
 # dodi-dev
 
-DodiHome's development workflow for Claude Code, Codex and Grok Build. You approve the scope and you merge to the default branch. Everything between runs on its own.
+DodiHome's development workflow for Claude Code, Codex and Grok Build. You approve the scope and you merge the pull requests. Everything between runs on its own.
 
 | Skill | Use it to |
 | --- | --- |
@@ -20,11 +20,19 @@ DodiHome's development workflow for Claude Code, Codex and Grok Build. You appro
 
 - `git`, `gh` signed in, Python 3.9 or later, and the `claude` CLI. Reviews also need `codex` or `grok`, since the writer's vendor never reviews its own work.
 - A Linear key: `LINEAR_API_KEY`, or `LINEAR_DODI_API_KEY` in `~/.linear.env`.
-- In each product repository, a `.dodi-dev.json` naming the command that runs CI for only the changed areas. `{base}` becomes the branch to compare with:
+- In each product repository, a `.dodi-dev.json`:
 
   ```json
-  {"ci": "npm run ci:affected -- --base {base}"}
+  {"ci": "scripts/short-check.sh --base {base}", "merge_into": "integration", "full_run": "full-run"}
   ```
+
+  | Key | Meaning | Read from |
+  | --- | --- | --- |
+  | `ci` | The short check a lane runs before it lands. `{base}` becomes the branch to compare with. The full test set is GitHub's | The ticket's worktree |
+  | `merge_into` | Optional. The branch pull requests go to. It must exist on origin. Without it, the default branch | origin's default branch |
+  | `full_run` | Optional, with `merge_into`. The one check or commit status that carries the full run's verdict on that branch. `epic.py target` reads it | origin's default branch |
+
+  Epics start from the default branch, sync with the `merge_into` branch just before their pull request, and are finished when you merge them into it. A ticket with no epic starts from it and goes to it. A pull request that is already open keeps its own target.
 
 ## Folders
 
@@ -45,7 +53,7 @@ A folder with uncommitted changes, or commits that are not on origin, is never u
 | `config/workflow.json` | Models by complexity, review rounds, and when a machine is too busy for another lane |
 | `DODI_LANE_PERMISSION_MODE` | Claude's permission mode for lanes. Default `auto` |
 | `DODI_DEV_HOME` | Logs and running state. Default `~/.dodi-dev` |
-| `DODI_TEAM` | Linear team key used to read a program. Default `DOD` |
-| `KPR_GATE2_REPOS` | Repositories where a merge to the default branch is blocked for agents. Default `dodi_v2` |
+| `DODI_TEAM` | Linear team key used to read a program and to file a repair that belongs to no epic. Default `DOD` |
+| `KPR_GATE2_REPOS` | Repositories where agents cannot merge a pull request into `main`, `master` or the `merge_into` branch. Default `dodi_v2` |
 
 `tail -f` a lane's log to watch it: `lane.py list` prints the path.
