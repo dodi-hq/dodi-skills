@@ -382,14 +382,14 @@ class Reviews(Base):
         self.do("review", "DOD-2", "plan")
         self.do("track", "stage", "DOD-2", "planned")
 
-    def test_grok_is_given_the_diff(self):
+    def test_grok_is_no_reviewer(self):
+        # May, 2026-12-30 (DOD-2577): GPT reviews Claude's work; a GPT usage limit leaves no reviewer, not Grok.
         self.epic(("a",))
         shutil.copy(self.path("bin/codex"), self.path("bin/grok"))
         self.write("home/rate-limits/openai.json", json.dumps({"at": time.time()}))
         path = self.tree("DOD-2", text="the changed line\n")
-        self.do("review", "DOD-2", "code", cwd=path)
-        self.assertIn("grok", self.calls())
-        self.assertIn("+the changed line", self.calls())
+        self.do("review", "DOD-2", "code", cwd=path, code=4)
+        self.assertNotIn("grok", self.calls())
 
     def test_never_the_writers_vendor(self):
         self.epic(("a",))
