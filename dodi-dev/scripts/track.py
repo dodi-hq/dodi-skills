@@ -3,7 +3,8 @@
 
   track.py create OUTLINE.json          file a program, epics or child tickets with their links; safe to rerun
   track.py approve EPIC...              record that the person approved these epics' scope (gate 1)
-  track.py ready EPIC                   what can start now, what is running, what waits and why
+  track.py ready EPIC [SEAT]            what can start now, what is running, what waits and why. With a seat, mature
+                                        or deliver, only that seat's tickets: every question belongs to mature
   track.py epics PROJECT                the same for a program's epics (project id, slug or URL)
   track.py unblocks TICKET              tickets that wait on this one
   track.py brief TICKET                 everything a lane needs: ticket, epic intent, decisions, plan, rulings
@@ -15,8 +16,11 @@
                                         file a repair ticket whose plan is FILE, ready to deliver. With a team key
                                         such as DOD it belongs to no epic; refused while one with this title is open. That
                                         form is for a red full run, so it labels the ticket integration-fix
-  track.py claim EPIC [--take-over]     this machine drives the epic in this repository, which is printed; refused
-                                        while another machine does, or from another repository than before
+  track.py claim EPIC [SEAT] [--take-over]
+                                        this machine drives the epic in this repository, which is printed: one seat,
+                                        or both. Refused while another machine holds a seat asked for, or from
+                                        another repository than before
+  track.py release EPIC [SEAT]          give the seat up, so another machine can claim it at once
 
 OUTLINE.json: {"team": "DOD", "project": {"name", "summary", "content"} or {"id"}, "parent": "DOD-1",
   "issues": [{"key", "title", "description", "complexity": "simple|standard|complex",
@@ -39,6 +43,7 @@ APPROVED, PLANNED, HUMAN, EPIC = "epic-signed-off", "ready-to-implement", "pendi
 REPAIR = "integration-fix"  # on a red full run's repair ticket and its pull request: the repository's hold lets it through
 TEAM = re.compile(r"[A-Z][A-Z0-9]*")
 KINDS = ("plan", "decision", "question", "ruling", "note")
+SEATS = ("mature", "deliver")  # an epic's two drivers: one matures tickets and takes questions, one delivers
 # Stage -> the state names to use, in order, and the state type to fall back on.
 STATES = {"maturing": (("In Progress",), "started"), "planned": (("Ready to Implement", "Todo"), "unstarted"),
           "delivering": (("Implementing", "In Progress"), "started"),
@@ -145,13 +150,13 @@ def cycles(items):
             v.difference_update(free)
 
 
-def plan(items, epics=False, driven=None):
-    """One line per open ticket: what to do with it now."""
+def plan(items, epics=False, driven=None, seat=None):
+    """One line per open ticket: what to do with it now. A seat sees its own: a question or a ticket with no plan is mature's."""
     order = ["needs-human", "deliver", "mature", "resume", "running", "pr-open", "start", "approve", "blocked"]
     rows, inside = [], {i["identifier"] for i in items}
     for item in items:
         ident, stage, note = item["identifier"], stage_of(item), ""
-        if stage in ("merged", "canceled"):
+        if stage in ("merged", "canceled") or seat and seat != SEATS[stage != "needs-human" and PLANNED in labels(item)]:
             continue
         waiting = [b["identifier"] for b in blockers(item) if b["state"]["type"] not in CLOSED]
         lane = lane_live(ident)
@@ -360,9 +365,10 @@ def project_issues(project, team):
         nodes { %s } pageInfo { hasNextPage endCursor } } } }""" % ISSUE, {"id": project}, team, "project", "issues")
 
 
-def driver(notes):
-    """(host, minutes since it was last seen) of an epic's driver, or (None, 0)."""
-    m = next((m for m in map(DRIVER.search, (c["body"] for c in reversed(notes) if c["body"].startswith("# Driver\n"))) if m), None)
+def driver(notes, seat):
+    """(host, minutes since it was last seen) of the driver in an epic's seat, or (None, 0). A note from before seats holds both."""
+    heads = ("# Driver\n", "# Driver: %s\n" % seat)
+    m = next((m for m in map(DRIVER.search, (c["body"] for c in reversed(notes) if c["body"].startswith(heads))) if m), None)
     if not m:
         return None, 0
     seen = datetime.datetime.strptime(m.group(2), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
@@ -372,7 +378,7 @@ def driver(notes):
 def same_repository(epic, notes):
     """Refuse to work on the epic from another repository than the one its driver note names."""
     here = repository()
-    named = [m.group(1) for c in notes if c["body"].startswith("# Driver\n") for m in [REPOSITORY.search(c["body"])] if m]
+    named = [m.group(1) for c in notes if c["body"].startswith("# Driver") for m in [REPOSITORY.search(c["body"])] if m]
     if named and named[-1] != here:
         path = read_json(home("repositories", named[-1].replace("/", "--") + ".json"), {}).get("path")
         raise Stop("%s belongs to %s, and this is %s. %s" % (epic, named[-1], here, "It is on this machine: " + path if path and os.path.isdir(path)
@@ -380,23 +386,30 @@ def same_repository(epic, notes):
     return here
 
 
-def claim(epic, take_over=False):
+def claim(epic, seats=SEATS, take_over=False, release=False):
     me = os.environ.get("DODI_HOST") or socket.gethostname()
-    now = datetime.datetime.now(datetime.timezone.utc)
-    old = [c for c in comments(epic) if c["body"].startswith("# Driver\n")]
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    old = [c for c in comments(epic) if c["body"].startswith("# Driver")]
     here = same_repository(epic, [] if take_over else old)
-    body = "# Driver\n\nDriven from `%s`, last seen %s.\n\nRepository: `%s`" % (me, now.strftime("%Y-%m-%dT%H:%M:%SZ"), here)
     item = issue(epic)
-    if item["state"]["type"] in ("backlog", "unstarted", "triage"):
+    if item["state"]["type"] in ("backlog", "unstarted", "triage") and not release:
         update(item, state="maturing")  # an epic in progress
-    host, minutes = driver(old)
-    if host and host != me and not take_over and minutes < 60:
-        raise Stop("%s is being driven from %s (last seen %d min ago)" % (epic, host, minutes))
-    if old:
-        linear("mutation($id: String!, $input: CommentUpdateInput!) { commentUpdate(id: $id, input: $input) { success } }",
-               {"id": old[-1]["id"], "input": {"body": body}}, team_of(epic))
-    else:
-        comment(epic, body)
+    for seat in seats:
+        host, minutes = driver(old, seat)
+        if host and host != me and minutes < 60 and (release or not take_over):
+            raise Stop("the %s seat of %s is held from %s (last seen %d min ago)" % (seat, epic, host, minutes))
+    edit = "mutation($id: String!, $input: CommentUpdateInput!) { commentUpdate(id: $id, input: $input) { success } }"
+    for seat in seats:
+        head = "# Driver: %s\n" % seat
+        body = "%s\n%s from `%s`, %s %s.\n\nRepository: `%s`" % (head, "Released" if release else "Driven", me, "at" if release else "last seen", now, here)
+        mine = [c for c in old if c["body"].startswith(head)]
+        if mine:
+            linear(edit, {"id": mine[-1]["id"], "input": {"body": body}}, team_of(epic))
+        elif not release:
+            comment(epic, body)
+    for c in old:  # a note from before seats spoke for both; the seat notes replace it
+        if c["body"].startswith("# Driver\n") and DRIVER.search(c["body"]):
+            linear(edit, {"id": c["id"], "input": {"body": c["body"].replace("last seen", "until")}}, team_of(epic))
     write_json(home("repositories", here.replace("/", "--") + ".json"), {"path": main_checkout()})
     return here
 
@@ -427,7 +440,7 @@ def run(argv):
         print(__doc__)
         return 0 if argv else 2
     cmd, args = argv[0], argv[1:]
-    need = {"create": 1, "ready": 1, "epics": 1, "unblocks": 1, "brief": 1, "get": 2, "post": 3, "stage": 2, "rate": 2, "fix": 4}
+    need = {"create": 1, "epics": 1, "unblocks": 1, "brief": 1, "get": 2, "post": 3, "stage": 2, "rate": 2, "fix": 4}
     if cmd in need and len(args) != need[cmd]:
         raise Stop("%s takes %d argument(s); see --help" % (cmd, need[cmd]), 2)
     if cmd == "create":
@@ -436,20 +449,21 @@ def run(argv):
         for ident in map(ticket_id, args):
             update(issue(ident), add=[APPROVED])
             print("%s scope approved" % ident)
-    elif cmd == "ready":
+    elif cmd == "ready" and args and args[1:] in ([], *([s] for s in SEATS)):
         epic = issue(ticket_id(args[0]))
         if APPROVED not in labels(epic):
             raise Stop("%s has no scope approval yet; ask the person, then run approve" % args[0])
-        print("\n".join(plan(children(epic["identifier"]))))
+        print("\n".join(plan(children(epic["identifier"]), seat=(args[1:] or [None])[0])))
     elif cmd == "epics":
         slug = args[0].rstrip("/").split("/project/")[-1].split("/")[0]
         slug = slug if re.fullmatch(r"[0-9a-f-]{36}", slug) else slug.split("-")[-1]
         team = os.environ.get("DODI_TEAM", "DOD")
         items, driven = [i for i in project_issues(slug, team) if not i["parent"]], {}
         for i in items:
-            host, minutes = driver(comments(i["identifier"])) if stage_of(i) == "maturing" else (None, 0)
-            if host and minutes < 60:
-                driven[i["identifier"]] = "driver on %s seen %d min ago" % (host, minutes)
+            notes = comments(i["identifier"]) if stage_of(i) == "maturing" else []
+            seen = ["%s driver on %s seen %d min ago" % (s, h, m) for s in SEATS for h, m in [driver(notes, s)] if h and m < 60]
+            if seen:
+                driven[i["identifier"]] = ", ".join(seen)
         print("\n".join(plan(items, epics=True, driven=driven)))
     elif cmd == "unblocks":
         data = linear("""query($id: String!) { issue(id: $id) { relations(first: 100) { nodes { type relatedIssue {
@@ -487,8 +501,10 @@ def run(argv):
     elif cmd == "fix":
         owner = args[0].upper()
         fix(owner if TEAM.fullmatch(owner) else ticket_id(owner), args[1], args[2], args[3])
-    elif cmd == "claim" and args and args[1:] in ([], ["--take-over"]):
-        print("driving %s in %s" % (args[0], claim(ticket_id(args[0]), bool(args[1:]))))
+    elif cmd in ("claim", "release") and args and [a for a in args[1:] if a != "--take-over" or cmd == "release"] in ([], *([s] for s in SEATS)):
+        seats = [a for a in args[1:] if a in SEATS] or SEATS
+        here = claim(ticket_id(args[0]), seats, "--take-over" in args, cmd == "release")
+        print("%s %s (%s) in %s" % ("released" if cmd == "release" else "driving", args[0], " and ".join(seats), here))
     else:
         raise Stop("no such command; see --help", 2)
     return 0

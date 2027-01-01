@@ -16,6 +16,19 @@ DodiHome's development workflow for Claude Code, Codex and Grok Build. You appro
 
 `drive` starts `mature` and `deliver` for you, each ticket in its own session.
 
+## Two machines on one epic
+
+An epic goes through three stages, and each can run on a different machine. Intake is `brainstorm`: it ends with the epic filed and its scope approved by you, and nothing matures before that. It pushes nothing and holds no seat.
+
+After intake an epic has two seats. Ask `drive` for maturing only on one machine and delivery only on another, and both run at once; ask for neither and one machine does both.
+
+| Seat | Does | Needs |
+| --- | --- | --- |
+| Maturing | Splits the epic, writes and reviews plans, and brings you every question, including those delivery lanes raise | Linear, and a clone it can read. It pushes nothing |
+| Delivery | Codes, reviews and lands every ticket that has an approved plan, then opens the epic's pull request | Linear, and push access |
+
+The line between them is a ticket's approved plan. A driver gives up its seat when it is done; a machine that disappears loses it after an hour. When maturing has finished and a delivery lane raises a question, start a maturing driver again to answer it.
+
 ## What a machine needs
 
 - `git`, `gh` signed in, Python 3.9 or later, and the `claude` CLI. Reviews also need `codex` or `grok`, since the writer's vendor never reviews its own work.
@@ -32,7 +45,7 @@ DodiHome's development workflow for Claude Code, Codex and Grok Build. You appro
   | `merge_into` | Optional. The branch pull requests go to. It must exist on origin. Without it, the default branch. The repository must post the commit status `Quick check (<merge_into>)` on pull requests into that branch (`Quick check (integration)`, say): `epic.py checks` reads only that there, and every check anywhere else | origin's default branch |
   | `full_run` | Optional, with `merge_into`. The one check or commit status that carries the full run's verdict on that branch. `epic.py target` reads it. The pull request for a red full run's repair gets the label `integration-fix`, which the repository's hold must let through | origin's default branch |
 
-  Epics start from the default branch, sync with the `merge_into` branch before every lane starts and again just before their pull request, and are finished when you merge them into it. A ticket with no epic starts from it and goes to it. A pull request that is already open keeps its own target.
+  Epics start from the default branch, sync with the `merge_into` branch before every delivery lane starts and again just before their pull request, and are finished when you merge them into it. A ticket with no epic starts from it and goes to it. A pull request that is already open keeps its own target.
 
 ## Folders
 

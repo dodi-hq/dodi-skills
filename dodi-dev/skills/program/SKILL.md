@@ -13,11 +13,11 @@ You are the program manager, one level above the epic drivers. Stay thin: never 
 
 1. Run `track.py epics PROJECT`, and `epic.py target` in the repository. If the full run is red, handle it as `drive` describes under A red full run.
 2. For each epic it lists as `approve`, show the person its scope and ask, as `brainstorm` describes under Gate 1. If earlier epics changed what it should be, update its description first and say what changed.
-3. For each `start` or `resume` epic, start its driver as its own session: `claude --bg "Use the dodi-dev:drive skill for EPIC"` in the repository, or your harness's equivalent. If you cannot start one, give the person that line to run.
+3. For each `start` or `resume` epic, start its driver as its own session: `claude --bg "Use the dodi-dev:drive skill for EPIC"` in the repository, or your harness's equivalent. If you cannot start one, give the person that line to run. If the person asked this machine for maturing only or delivery only, add those words to the line.
 4. When the person has merged an epic's pull request, the epic is finished, whatever the full run says later: run `epic.py close EPIC`, then go back to 1. Epics that waited on it can now start.
 5. When nothing can move without the person, say exactly what you need from them and end the turn.
 
-A `running` epic already has a driver, so never start a second. If its driver was last seen over 30 minutes ago, check that its session still exists.
+A `running` epic names the seats that have a driver. Never start a second driver for a seat; start one for a seat that has none only when that seat is this machine's. If a driver here was last seen over 30 minutes ago, check that its session still exists.
 
 An epic that depends on an unmerged one waits for the merge. Independent epics keep going.
 

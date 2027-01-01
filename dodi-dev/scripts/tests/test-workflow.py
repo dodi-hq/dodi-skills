@@ -197,7 +197,7 @@ class Named(Base):
 class Help(Base):
     def test_help_after_a_command_reaches_nothing(self):
         env = dict(self.env, DODI_LINEAR_URL="http://127.0.0.1:9")
-        commands = {"track.py": ("create", "approve", "ready", "epics", "unblocks", "brief", "get", "post", "stage", "rate", "fix", "claim"),
+        commands = {"track.py": ("create", "approve", "ready", "epics", "unblocks", "brief", "get", "post", "stage", "rate", "fix", "claim", "release"),
                     "epic.py": ("start", "sync", "pr", "checks", "close", "target"), "lane.py": ("start", "wait", "list", "capacity", "stop"),
                     "models.py": ("pick", "write")}
         for script, names in commands.items():
@@ -288,8 +288,10 @@ class Ready(Base):
         self.do("track", "approve", "DOD-1")
         self.do("track", "claim", "DOD-1", DODI_HOST="mac")
         self.assertRegex(self.do("track", "epics", "p1"), r"running +DOD-1 .*mac")
-        note = next(c for c in self.linear.comments if c["body"].startswith("# Driver"))
-        note["body"] = "# Driver\n\nDriven from `mac`, last seen 2020-01-01T00:00:00Z."
+        self.do("track", "release", "DOD-1", "deliver", DODI_HOST="mac")
+        self.assertRegex(self.do("track", "epics", "p1"), r"running +DOD-1 .*\[mature driver on mac seen 0 min ago\]")
+        note = next(c for c in self.linear.comments if c["body"].startswith("# Driver: mature"))
+        note["body"] = note["body"].replace("last seen 20", "last seen 19")
         self.assertRegex(self.do("track", "epics", "p1"), r"resume +DOD-1")
 
     def test_one_machine_drives(self):
@@ -298,7 +300,43 @@ class Ready(Base):
         self.do("track", "claim", "DOD-1", DODI_HOST="mac")
         self.assertIn("mac", self.do("track", "claim", "DOD-1", code=1, DODI_HOST="other"))
         self.do("track", "claim", "DOD-1", "--take-over", DODI_HOST="other")
-        self.assertEqual(sum(c["body"].startswith("# Driver") for c in self.linear.comments), 1)
+        self.assertEqual(sum(c["body"].startswith("# Driver") for c in self.linear.comments), 2)  # one a seat, however often claimed
+
+    def test_two_machines_hold_a_seat_each(self):
+        self.epic()
+        self.do("track", "claim", "DOD-1", "mature", DODI_HOST="cloud")
+        self.assertIn("(deliver)", self.do("track", "claim", "DOD-1", "deliver", DODI_HOST="mac"))
+        self.assertIn("mature seat of DOD-1 is held from cloud", self.do("track", "claim", "DOD-1", code=1, DODI_HOST="mac"))
+        self.assertIn("deliver seat of DOD-1 is held from mac", self.do("track", "claim", "DOD-1", "deliver", code=1, DODI_HOST="cloud"))
+        self.assertIn("held from cloud", self.do("track", "release", "DOD-1", "mature", code=1, DODI_HOST="mac"))
+        self.do("track", "release", "DOD-1", "mature", DODI_HOST="cloud")
+        self.do("track", "claim", "DOD-1", DODI_HOST="mac")  # at once, with no hour to wait
+        self.do("track", "claim", "DOD-1", "bogus", code=2)
+
+    def test_a_driver_note_from_before_seats_holds_both(self):
+        self.epic()
+        self.do("track", "post", "DOD-1", "note", self.write("n", "x"))
+        old = self.linear.comments[-1]
+        old["body"] = "# Driver\n\nDriven from `mac`, last seen 2999-01-01T00:00:00Z.\n\nRepository: `%s`" % "/".join(self.path("origin").split("/")[-2:]).lower()
+        self.assertIn("held from mac", self.do("track", "claim", "DOD-1", "mature", code=1, DODI_HOST="cloud"))
+        self.do("track", "claim", "DOD-1", "mature", DODI_HOST="mac")
+        self.do("track", "claim", "DOD-1", "deliver", DODI_HOST="cloud")  # the old note no longer speaks
+        self.assertNotIn("last seen", old["body"])
+
+    def test_each_seat_sees_its_own_tickets(self):
+        self.epic(("a",), ("b",), ("c",))
+        self.planned("DOD-2")
+        self.planned("DOD-3")
+        self.do("track", "stage", "DOD-3", "delivering")
+        self.do("track", "post", "DOD-3", "question", self.write("q", "Which?"))
+        mature, deliver = self.do("track", "ready", "DOD-1", "mature"), self.do("track", "ready", "DOD-1", "deliver")
+        self.assertRegex(mature, r"needs-human +DOD-3")  # a delivery lane's question is the maturing driver's
+        self.assertRegex(mature, r"mature +DOD-4")
+        self.assertNotIn("DOD-2", mature)
+        self.assertRegex(deliver, r"deliver +DOD-2")
+        self.assertNotIn("DOD-3", deliver)
+        self.assertNotIn("DOD-4", deliver)
+        self.do("track", "ready", "DOD-1", "bogus", code=2)
 
     def test_an_epic_stays_in_its_repository(self):
         self.epic(("a",))
@@ -1235,26 +1273,40 @@ class Lanes(Base):
     def test_every_lane_starts_from_the_targets_tip(self):
         self.epic(("a",), ("b",))
         self.planned("DOD-3")
-        for ticket, lane, name in (("DOD-2", "mature", "m.txt"), ("DOD-3", "deliver", "n.txt")):
-            with self.subTest(lane=lane):
-                main = self.advance("main", name, "main moved\n")
-                self.session("test -f " + name)
-                self.assertIn("merged main into epic/dod-1", self.lane("start", ticket, lane))
-                self.assertIn("exit 0", self.lane("wait", "DOD-1"))
-                self.git("merge-base", "--is-ancestor", main, self.tip("epic/dod-1"))
-                self.assertTrue(os.path.exists(self.path("app-epic-DOD-1", name)))
+        main = self.advance("main", "n.txt", "main moved\n")
+        self.session("test -f n.txt")
+        self.assertIn("merged main into epic/dod-1", self.lane("start", "DOD-3", "deliver"))
+        self.assertIn("exit 0", self.lane("wait", "DOD-1"))
+        self.git("merge-base", "--is-ancestor", main, self.tip("epic/dod-1"))
+        self.assertTrue(os.path.exists(self.path("app-epic-DOD-1", "n.txt")))
+
+    def test_a_maturing_lane_pushes_nothing(self):
+        self.epic(("a",), ("b",))
+        self.advance("main", "m.txt", "main moved\n")
+        before = self.git("ls-remote", "origin")
+        self.session("test -f a.txt && test ! -f m.txt")  # the epic branch as it stands
+        self.assertNotIn("merged", self.lane("start", "DOD-2", "mature"))
+        self.assertIn("exit 0", self.lane("wait", "DOD-1"))
+        self.git("push", "-q", "origin", "--delete", "epic/dod-1")
+        before = self.git("ls-remote", "origin")
+        self.session("test -f m.txt")  # no epic branch yet: the branch pull requests go to
+        self.lane("start", "DOD-3", "mature")
+        self.assertIn("exit 0", self.lane("wait", "DOD-1"))
+        self.assertEqual(self.git("ls-remote", "origin"), before)
 
     def test_a_lane_starts_from_the_named_branch(self):
         self.name_a_branch()
         self.epic(("a",))
         self.advance("main", "n.txt", "not promoted\n")
+        self.planned("DOD-2")
         self.session("test -f i.txt && test ! -f n.txt")
-        self.assertIn("merged integration into epic/dod-1", self.lane("start", "DOD-2", "mature"))
+        self.assertIn("merged integration into epic/dod-1", self.lane("start", "DOD-2", "deliver"))
         self.assertIn("exit 0", self.lane("wait", "DOD-1"))
 
     def test_a_sync_leaves_a_running_lane_alone(self):
         self.epic(("a",), ("b",))
         self.planned("DOD-2")
+        self.planned("DOD-3")
         self.session("""case "$*" in *DOD-2*)
   echo mine >n.txt; git add -A; git commit -qm w; echo half >h.txt; git rev-parse HEAD >"$FAKE/head"
   while [ ! -e "$FAKE/go" ]; do sleep 0.2; done
@@ -1270,7 +1322,7 @@ esac""")
                 break
             time.sleep(0.1)
         self.advance("main", "m.txt", "main moved\n")
-        self.lane("start", "DOD-3", "mature")
+        self.lane("start", "DOD-3", "deliver")
         self.assertIn("exit 0", self.lane("wait", "DOD-1"))  # the second lane
         self.write("fake/go", "")
         self.assertRegex(self.lane("wait", "DOD-1"), r"DOD-2 deliver lane ended .*merged, exit 0")
@@ -1285,22 +1337,23 @@ esac""")
         self.do("ci", "--", "true", cwd=path)
         self.do("land", cwd=path)
         self.advance("main", "a.txt", "main\n")
+        self.planned("DOD-3")
         before = self.tip("epic/dod-1")
-        said = self.lane("start", "DOD-3", "mature", code=1)
+        said = self.lane("start", "DOD-3", "deliver", code=1)
         self.assertIn("a.txt", said)
         self.assertIn('track.py fix DOD-1 "Merge main into epic/dod-1" COMPLEXITY FILE', said)
-        self.assertFalse(os.path.exists(self.path("app-mature-DOD-3")))
+        self.assertFalse(os.path.exists(self.path("app-DOD-3")))
         self.assertFalse(os.path.exists(self.path("app-sync-DOD-1")))
-        self.assertIn("stage: todo", self.do("track", "brief", "DOD-3"))
+        self.assertIn("stage: planned", self.do("track", "brief", "DOD-3"))
         self.assertEqual(self.tip("epic/dod-1"), before)
         self.do("track", "fix", "DOD-1", "Merge main into epic/dod-1", "simple", self.write("p", "Merge origin/main, keep both."))
-        self.assertIn("already filed: DOD-4", self.lane("start", "DOD-3", "mature", code=1))
+        self.assertIn("already filed: DOD-4", self.lane("start", "DOD-3", "deliver", code=1))
         self.session('git merge -q origin/main >&2 || true; echo "epic main" >a.txt; git add -A; git commit -qm merge; '
                      '"$S/review.py" DOD-4 code >&2; "$S/ci.py" -- true >&2; "$S/land.py" >&2')
         self.lane("start", "DOD-4", "deliver")
         self.assertIn("ticket is merged", self.lane("wait", "DOD-1"))
         self.session('grep -q "epic main" a.txt')
-        self.lane("start", "DOD-3", "mature")
+        self.lane("start", "DOD-3", "deliver")
         self.assertIn("exit 0", self.lane("wait", "DOD-1"))
 
     def test_a_refused_start_syncs_nothing(self):
@@ -1312,7 +1365,19 @@ esac""")
         self.assertEqual(self.tip("epic/dod-1"), before)
         json.dump(self.rules, open(self.rules_file, "w"))
         self.git("push", "-q", "origin", "--delete", "epic/dod-1")
-        self.assertIn("epic.py start", self.lane("start", "DOD-2", "mature", code=1))
+        self.planned("DOD-2")
+        self.assertIn("epic.py start", self.lane("start", "DOD-2", "deliver", code=1))
+
+    def test_a_seat_waits_for_linear(self):
+        self.epic(("a",), ("b",))
+        self.planned("DOD-2")
+        self.planned("DOD-3")
+        quick = {"DODI_LANE_WAIT_SECONDS": "1", "DODI_WAIT_SECONDS": "1"}
+        self.assertIn("mature seat has no ticket to start", self.lane("wait", "DOD-1", "mature", code=10, **quick))
+        self.assertIn("room to start one", self.lane("wait", "DOD-1", "deliver"))
+        self.assertIn("held from", self.lane("wait", "DOD-1", "mature", code=1, DODI_HOST="other"))
+        threading.Timer(3, self.do, ("track", "post", "DOD-2", "question", self.write("q", "Which?"))).start()
+        self.assertIn("something new for the mature seat", self.lane("wait", "DOD-1", "mature", DODI_LANE_WAIT_SECONDS="100"))
 
     def test_a_usage_limit_holds_new_lanes(self):
         self.epic(("a",))
