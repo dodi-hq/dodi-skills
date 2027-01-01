@@ -135,7 +135,7 @@ if [[ -z "$latest_release_tags" ]]; then
   echo "cannot verify plugin version against release history: no dodi-dev-v* tags reachable; ensure the checkout has tag access (e.g. not a shallow/tags-less clone) and retry" >&2
   exit 1
 fi
-export KEEPUR_DEV_RELEASE_TAGS="$latest_release_tags"
+export DODI_DEV_RELEASE_TAGS="$latest_release_tags"
 
 python3 - <<'PY'
 import json
@@ -186,7 +186,7 @@ if current_version is None:
     sys.exit(1)
 
 parsed_tags = []
-for tag in os.environ['KEEPUR_DEV_RELEASE_TAGS'].splitlines():
+for tag in os.environ['DODI_DEV_RELEASE_TAGS'].splitlines():
     tag = tag.strip()
     if not tag:
         continue
