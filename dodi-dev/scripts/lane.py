@@ -2,14 +2,17 @@
 """Run lanes: one Claude session per ticket, separate from the driver's.
 
   lane.py start TICKET mature|deliver [--writer codex|grok|gemini]
-  lane.py wait EPIC     until one of this epic's lanes ends, or a busy machine has room again. Exit 10: neither yet
+  lane.py wait EPIC [mature|deliver]
+                        until one of this epic's lanes ends, or a busy machine has room again. With a seat, also
+                        until Linear shows that seat something new. Exit 10: none of these yet
   lane.py list          lanes on this machine
   lane.py stop TICKET
   lane.py capacity      can this machine take another lane? Exit 0 yes, 1 no
 
 start refuses when the machine is busy or Claude is at its usage limit. It first lets the last lane settle, up
-to a minute. For an epic's ticket it then merges the branch the epic's pull request goes to into the epic branch.
-On a conflict no lane starts but the repair's, and the line that files the repair is printed.
+to a minute. For an epic's delivery lane it then merges the branch the epic's pull request goes to into the epic
+branch. On a conflict no lane starts but the repair's, and the line that files the repair is printed. A maturing
+lane pushes nothing: it reads the epic branch, or the branch pull requests go to while origin has no epic branch.
 A delivery lane works in ../<repo>-<TICKET>, a maturing lane in ../<repo>-mature-<TICKET>. A lane's own branch
 and worktree go once its ticket has landed; unfinished work is never deleted.
 """
@@ -26,7 +29,7 @@ import models  # noqa: E402
 import track  # noqa: E402
 from epic import bring_in, repairs  # noqa: E402
 from common import (RATE_LIMIT, ROOT, Lock, Stop, alive_lane, dirty, end_jobs, fetch, folder, git, holds, home, is_ancestor, lane_live, long_wait, main,  # noqa: E402
-                    main_checkout, note_rate_limit, own_worktree, rate_limited, read_json, settings, ticket_id, write_json)
+                    main_checkout, merge_branch, note_rate_limit, own_worktree, rate_limited, read_json, settings, ticket_id, write_json)
 from review import base_of  # noqa: E402
 
 
@@ -70,7 +73,9 @@ def settle():
 
 def worktree(repo, item, ticket, lane):
     """The lane's worktree; an interrupted lane's is picked up as it was left."""
-    path, (_, tip), branch = folder(repo, ticket, "mature" if lane == "mature" else ""), base_of(item, repo), "ticket/" + ticket.lower()
+    path, branch = folder(repo, ticket, "mature" if lane == "mature" else ""), "ticket/" + ticket.lower()
+    epic = "epic/" + item["parent"]["identifier"].lower() if item["parent"] and lane == "mature" else None
+    tip = epic and fetch(repo, epic) or (fetch(repo, merge_branch(repo)) if epic else base_of(item, repo)[1])
     there = own_worktree(path, repo, "" if lane == "mature" else branch)
     pushed = fetch(repo, branch) if lane == "deliver" else None
     here = git("rev-parse", "--verify", "--quiet", "refs/heads/" + branch, cwd=repo, ok=None)
@@ -112,7 +117,7 @@ def start(ticket, lane, writer):
         epic = item["parent"]["identifier"]
         if track.APPROVED not in track.labels(track.issue(epic)):
             raise Stop("%s has no scope approval yet" % epic)
-        track.claim(epic)
+        track.claim(epic, [lane])
     with Lock("lane-start"):
         if lane_live(ticket):
             raise Stop("%s already has a lane running" % ticket)
@@ -122,7 +127,7 @@ def start(ticket, lane, writer):
         if busy:
             raise Stop("not now: " + busy)
         repo = main_checkout()
-        if item["parent"] and not repairs(epic, item["title"]) and bring_in(repo, epic):
+        if item["parent"] and lane == "deliver" and not repairs(epic, item["title"]) and bring_in(repo, epic):
             raise Stop("no lane of %s starts until that conflict is repaired, apart from the repair's own" % epic)
         path = worktree(repo, item, ticket, lane)
         tier = "Standard" if writer else settings()["complexity"][level]["plan" if lane == "mature" else "code"]
@@ -208,18 +213,22 @@ def report(s):
         s.get("cleanup"), context, s["said"].replace("\n", "\n  "))
 
 
-def wait(epic):
-    end, claimed = time.time() + long_wait(), 0
+def wait(epic, seat):
+    end, claimed, asked, first, now = time.time() + long_wait(), 0, 0, None, None
     while True:
         mine = [s for s in lanes() if s.get("epic") == epic]
-        if any(s["ticket"] != epic for s in mine) and time.time() - claimed > 600:  # shows that the epic has a driver
-            claimed = time.time()
-            try:
-                track.claim(epic)
-            except Stop as e:
-                if e.code == 1:  # another machine took over; a failed call to Linear is tried again later
-                    raise
         running = [s for s in mine if alive_lane(s)]  # asked once: a lane can end at any moment
+        try:
+            if (seat or any(s["ticket"] != epic for s in mine)) and time.time() - claimed > 600:  # shows that the seat has a driver
+                claimed = time.time()
+                track.claim(epic, [seat] if seat else track.SEATS)
+            if seat and time.time() - asked > 60:  # what Linear has for this seat, apart from the lanes running here
+                asked, own = time.time(), {s["ticket"] for s in running}
+                now = [n for n in track.plan(track.children(epic), seat=seat)[1:] if n.split()[1] not in own]
+                first = now if first is None else first
+        except Stop as e:
+            if e.code == 1:  # another machine took over; a failed call to Linear is tried again later
+                raise
         done = [s["ticket"] for s in mine if s not in running and not s.get("reported")]
         done = [read_json(home("lanes", t + ".json")) for t in done]  # read again: it may have written its result just now
         for s in done:
@@ -227,13 +236,17 @@ def wait(epic):
             write_json(home("lanes", s["ticket"] + ".json"), dict(s, reported=True))
         if done:
             return 0
+        if now != first:
+            print("Linear has something new for the %s seat" % seat)
+            return 0
         busy = None if running else no_room()
-        if not running and not busy:
+        idle = seat and not any(n.split()[0] in ("mature", "deliver", "resume") for n in now or [])
+        if not running and not busy and not idle:
             print("no lane is running, and there is room to start one")
             return 0
         if time.time() >= end:
-            if busy:
-                print("no lane is running, and none can start: " + busy)
+            if busy or idle:
+                print("no lane is running, and none can start: " + (busy or "the %s seat has no ticket to start" % seat))
             for s in running:
                 print(line(s))
             return 10
@@ -256,8 +269,8 @@ def run(argv):
         if o.get("writer") not in (None, "claude", "codex", "grok", "gemini"):
             raise Stop("--writer is codex, grok or gemini", 2)
         return start(ticket_id(args[1]), args[2], None if o.get("writer") == "claude" else o.get("writer"))
-    if args[:1] == ["wait"] and len(args) == 2:
-        return wait(ticket_id(args[1]))
+    if args[:1] == ["wait"] and len(args) in (2, 3) and args[2:] in ([], *([s] for s in track.SEATS)):
+        return wait(ticket_id(args[1]), (args[2:] or [None])[0])
     if args == ["list"]:
         for s in lanes():
             if alive_lane(s) or not s.get("reported"):
