@@ -282,7 +282,7 @@ def manifests(version):
     }
 
 
-HOST_OVERRIDES = ("BASH_ENV", "ENV", "CDPATH", "KPR_RELEASE_CHECKOUT", "CLAUDE_CONFIG_DIR", "CODEX_HOME")
+HOST_OVERRIDES = ("BASH_ENV", "ENV", "CDPATH", "DODI_RELEASE_CHECKOUT", "CLAUDE_CONFIG_DIR", "CODEX_HOME")
 OVERRIDE_PREFIXES = ("GIT_", "GH_", "GITHUB_", "PYTHON")
 
 
@@ -305,7 +305,7 @@ class Host:
         self.logs = os.path.join(self.tmp, "logs")
         self.origin = os.path.join(self.tmp, "origin.git")
         self.work = os.path.join(self.tmp, "work")
-        self.checkout = os.path.join(self.home, ".keepur", "release")
+        self.checkout = os.path.join(self.home, ".dodi-dev", "release")
         self.dev_skills = self.checkout
         self.pids = []
         for d in (self.home, self.bin, self.logs):
@@ -618,7 +618,7 @@ def refuse_leg_in_flight():
 
 @case
 def refuse_identity():
-    for ctl, needle in (({"gh_login": "may-keepur"}, "reads as may-keepur, not may-dodi"),
+    for ctl, needle in (({"gh_login": "may-other"}, "reads as may-other, not may-dodi"),
                         ({"gh_no_user": True}, "has no may-dodi token")):
         h, c1, c2, c3 = standard()
         try:
@@ -649,13 +649,13 @@ def refuse_settings_and_checkout():
     h, c1, c2, c3 = standard()
     try:
         before = h.snapshot()
-        rc, out = h.run(env={"KPR_RELEASE_CHECKOUT": "relative/path"})
+        rc, out = h.run(env={"DODI_RELEASE_CHECKOUT": "relative/path"})
         assert_refused("relative", h, before, rc, out, "not an absolute path")
         missing = os.path.join(h.tmp, "nowhere")
-        rc, out = h.run(env={"KPR_RELEASE_CHECKOUT": missing})
+        rc, out = h.run(env={"DODI_RELEASE_CHECKOUT": missing})
         assert_refused("missing", h, before, rc, out, "%s is missing" % missing)
         # an empty value is unset: the default under HOME is used
-        rc, out = h.run("--check", env={"KPR_RELEASE_CHECKOUT": ""})
+        rc, out = h.run("--check", env={"DODI_RELEASE_CHECKOUT": ""})
         check(rc == 0, "empty setting: --check did not use the default: %d\n%s" % (rc, out))
         sh(h.checkout, "remote", "set-url", "origin", "https://github.com/someone/else.git", env=h.env)
         rc, out = h.run()
@@ -672,7 +672,7 @@ def refuse_settings_and_checkout():
 def refuse_concurrent_run():
     h, c1, c2, c3 = standard()
     try:
-        lock = os.path.join(h.home, ".keepur", "plugin-release.lock")
+        lock = os.path.join(h.home, ".dodi-dev", "plugin-release.lock")
         holder = subprocess.Popen([sys.executable, "-c",
                                    "import fcntl,os,sys,time; fd=os.open(sys.argv[1], os.O_RDWR|os.O_CREAT); "
                                    "fcntl.flock(fd, fcntl.LOCK_EX); print(os.environ.get('HOME', ''), flush=True); "
@@ -709,7 +709,7 @@ def check_writes_nothing_but_the_fetch():
         after = h.snapshot()
         for k in before:
             check(before[k] == after[k], "--check changed %s" % k)
-        check(not os.path.exists(os.path.join(h.home, ".keepur", "plugin-release.lock")),
+        check(not os.path.exists(os.path.join(h.home, ".dodi-dev", "plugin-release.lock")),
               "--check created the run lock")
         check(sh(h.checkout, "rev-parse", "refs/remotes/origin/main", env=h.env) == c3,
               "--check did not fetch origin/main")
@@ -740,7 +740,7 @@ def tag_created_and_read_back():
         rc, out = h.run()
         check(h.origin_tag("0.2.0") == c2, "created: dodi-dev-v0.2.0 is not at the release commit")
         kind, tagger = tag_object(h, "0.2.0")
-        check(kind == "tag" and tagger and "dodi-dev plugin-release <plugin-release@keepur.invalid>" in tagger,
+        check(kind == "tag" and tagger and "dodi-dev plugin-release <plugin-release@dodi-dev.invalid>" in tagger,
               "created: not an annotated tag by the fixed tagger: %s %s" % (kind, tagger))
         check("tag dodi-dev-v0.2.0: created at %s" % c2 in out, "created: no created line:\n" + out)
         check([c["path"] for c in h.creates()] == ["repos/dodi-hq/dodi-skills/git/tags", "repos/dodi-hq/dodi-skills/git/refs"],
@@ -1357,35 +1357,35 @@ def hold_when_moved_to_target_after_preflight():
 
 @case
 def refuse_unusable_lock_home():
-    """A ~/.keepur that is not a directory, or that this user cannot write,
+    """A ~/.dodi-dev that is not a directory, or that this user cannot write,
     is a preflight refusal (exit 3) with an outcome line, not a traceback,
     and nothing is written."""
     for kind in ("file", "unwritable"):
         label = "lock-home-" + kind
         h, c1, c2, c3 = standard()
-        keepur = os.path.join(h.home, ".keepur")
+        state_home = os.path.join(h.home, ".dodi-dev")
         try:
             moved = os.path.join(h.home, "moved")
-            os.rename(keepur, moved)
+            os.rename(state_home, moved)
             h.checkout = os.path.join(moved, "release")
             if kind == "file":
-                open(keepur, "w").write("not a directory\n")
+                open(state_home, "w").write("not a directory\n")
             else:
-                os.makedirs(keepur)
-                os.chmod(keepur, 0o500)
+                os.makedirs(state_home)
+                os.chmod(state_home, 0o500)
             before = h.snapshot()
-            rc, out = h.run(env={"KPR_RELEASE_CHECKOUT": h.checkout})
+            rc, out = h.run(env={"DODI_RELEASE_CHECKOUT": h.checkout})
             assert_refused(label, h, before, rc, out, "cannot be set up")
             check("Traceback" not in out, "%s: a traceback:\n%s" % (label, out))
             check(out.rstrip().splitlines()[-1].startswith("plugin-release: refused in preflight"),
                   "%s: no outcome line:\n%s" % (label, out))
-            check(not os.path.exists(os.path.join(keepur, "plugin-release.lock")) if kind != "file" else True,
+            check(not os.path.exists(os.path.join(state_home, "plugin-release.lock")) if kind != "file" else True,
                   "%s: a lock file was written" % label)
             check(sh(h.checkout, "rev-parse", "refs/remotes/origin/main", env=h.env) == c1,
                   "%s: the refused run fetched" % label)
         finally:
-            if os.path.isdir(keepur):
-                os.chmod(keepur, 0o700)
+            if os.path.isdir(state_home):
+                os.chmod(state_home, 0o700)
             h.close()
 
 
@@ -1710,17 +1710,17 @@ def boundary_runtime_homes():
 
 @case
 def boundary_settings_refuse():
-    """KPR_RELEASE_CHECKOUT and HOME: every hostile value is a preflight
-    refusal with nothing written; an empty KPR_RELEASE_CHECKOUT is unset."""
+    """DODI_RELEASE_CHECKOUT and HOME: every hostile value is a preflight
+    refusal with nothing written; an empty DODI_RELEASE_CHECKOUT is unset."""
     h, c1, c2, c3 = standard()
     try:
         values = {"multi-valued": h.checkout + "\n" + h.checkout, "empty": "", "relative": "rel/release",
                   "control character": h.checkout + "\x01", "invalid UTF-8": h.checkout.encode() + b"\xff",
                   "surrogate escape": h.checkout.encode() + b"\xed\xa0\x80", "over-long": LONG}
-        for var in ("KPR_RELEASE_CHECKOUT", "HOME"):
+        for var in ("DODI_RELEASE_CHECKOUT", "HOME"):
             for kind, value in values.items():
                 label = "%s %s" % (var, kind)
-                if var == "KPR_RELEASE_CHECKOUT" and kind == "empty":
+                if var == "DODI_RELEASE_CHECKOUT" and kind == "empty":
                     rc, out = h.run("--check", env={var: value})
                     no_traceback(label, out)
                     check(rc == 0, "%s: not read as unset: %d\n%s" % (label, rc, out))
@@ -1900,7 +1900,7 @@ def boundary_paths_compared_resolved():
     names `<elsewhere>`: with every record and root already at the target,
     no runtime is "already at", none runs a command, and the run does not
     exit 0. A source through a link that does lead to the checkout's
-    dev-skills is the release checkout's. KPR_RELEASE_CHECKOUT and HOME of
+    dev-skills is the release checkout's. DODI_RELEASE_CHECKOUT and HOME of
     the same shape act on the directory they name (a refusal here, nothing
     written), and so does CLAUDE_CONFIG_DIR."""
     h, c1, c2, c3 = standard()
@@ -1932,20 +1932,20 @@ def boundary_paths_compared_resolved():
         no_traceback("resolved alias", out)
         check(rc == 0 and all("runtime %s: already at 0.2.0" % n in out for n in ("claude", "codex", "grok")),
               "resolved alias: a source through a link to the checkout is not the checkout's: %d\n%s" % (rc, out))
-        # KPR_RELEASE_CHECKOUT `<checkout>/away.ignored/..` names <elsewhere>, not the checkout
+        # DODI_RELEASE_CHECKOUT `<checkout>/away.ignored/..` names <elsewhere>, not the checkout
         away = os.path.join(h.checkout, "away.ignored")
         os.symlink(os.path.join(elsewhere, "child"), away)
         before = h.snapshot()
-        rc, out = h.run(env={"KPR_RELEASE_CHECKOUT": away + "/.."})
-        assert_boundary_refusal("KPR_RELEASE_CHECKOUT link/..", h, before, rc, out,
+        rc, out = h.run(env={"DODI_RELEASE_CHECKOUT": away + "/.."})
+        assert_boundary_refusal("DODI_RELEASE_CHECKOUT link/..", h, before, rc, out,
                                 "the release checkout %s is not the top of a git work tree" % elsewhere)
         # HOME `<home>/away/..` names <elsewhere>: its default checkout is missing there
         os.symlink(os.path.join(elsewhere, "child"), os.path.join(h.home, "away"))
         before = h.snapshot()
         rc, out = h.run(env={"HOME": os.path.join(h.home, "away") + "/.."})
         assert_boundary_refusal("HOME link/..", h, before, rc, out,
-                                "the release checkout %s is missing" % os.path.join(elsewhere, ".keepur", "release"))
-        check(os.path.exists(os.path.join(elsewhere, ".keepur", "plugin-release.lock")),
+                                "the release checkout %s is missing" % os.path.join(elsewhere, ".dodi-dev", "release"))
+        check(os.path.exists(os.path.join(elsewhere, ".dodi-dev", "plugin-release.lock")),
               "HOME link/..: the run's lock is not under the directory HOME names")
         # CLAUDE_CONFIG_DIR `<home>/.claude/away/..` names <elsewhere>: no record there
         os.symlink(os.path.join(elsewhere, "child"), os.path.join(h.home, ".claude", "away"))
@@ -2163,7 +2163,7 @@ def boundary_record_field_types():
                 with open(rec, "wb") as f:
                     f.write(saved)
                 assert_not_already(label, h, rc, out, name, calls)
-        # an entry beside the user-scope one, or a repo beside keepur's, in an unknown shape
+        # an entry beside the user-scope one, or a repo beside dodi-skills', in an unknown shape
         for name, rec, path, value in (("claude", cinst, ["plugins", "dodi-dev@dodi-skills", 1], True),
                                        ("claude", cinst, ["plugins", "dodi-dev@dodi-skills", 1], {"scope": None}),
                                        ("grok", grec, ["repos", "other"], True),
@@ -2300,7 +2300,7 @@ def case_swapped(path):
 def paths_compared_by_identity():
     """Round 2: on a case-insensitive volume one directory has several
     spellings, and realpath() keeps the one it is given. A marketplace source
-    and a KPR_RELEASE_CHECKOUT spelled in another case name the release
+    and a DODI_RELEASE_CHECKOUT spelled in another case name the release
     checkout: the runtimes are its, the run completes, and every line names
     the checkout as git reports it. Skipped, with its reason, when the
     scratch volume is case-sensitive."""
@@ -2313,7 +2313,7 @@ def paths_compared_by_identity():
             return
         check(os.path.realpath(swapped) != h.checkout, "case: realpath() already folds case; the fixture proves nothing")
         # a full run from a checkout setting in another case
-        rc, out = h.run(env={"KPR_RELEASE_CHECKOUT": swapped})
+        rc, out = h.run(env={"DODI_RELEASE_CHECKOUT": swapped})
         no_traceback("checkout in another case", out)
         check(rc == 0 and h.origin_tag("0.2.0") == c2 and h.head() == c3
               and all(at_target(h, n, "0.2.0") for n in ("claude", "codex", "grok")),
@@ -2323,7 +2323,7 @@ def paths_compared_by_identity():
         # marketplace sources in another case, everything at the target (the run above)
         set_sources(h, swapped)
         calls = h.cli_calls()
-        for env in ({}, {"KPR_RELEASE_CHECKOUT": swapped}):
+        for env in ({}, {"DODI_RELEASE_CHECKOUT": swapped}):
             rc, out = h.run(env=env)
             no_traceback("sources in another case", out)
             check(rc == 0 and all("runtime %s: already at 0.2.0" % n in out for n in ("claude", "codex", "grok")),
@@ -2404,7 +2404,7 @@ def uninspectable_copy_is_never_no_leg():
 def uninspectable_paths_elsewhere_never_read_as_absent():
     """Every other place the run decides from what it can see: a marketplace
     source it cannot inspect makes that runtime unreadable (never "not
-    installed from the release checkout"); HOME and KPR_RELEASE_CHECKOUT it
+    installed from the release checkout"); HOME and DODI_RELEASE_CHECKOUT it
     cannot inspect refuse as such (never "missing"); and a graft file whose
     existence cannot be told refuses (never "no graft"). Nothing is written."""
     h, c1, c2, c3 = standard()
@@ -2425,7 +2425,7 @@ def uninspectable_paths_elsewhere_never_read_as_absent():
         set_sources(h, h.dev_skills)
         for var, value, needle in (
                 ("HOME", os.path.join(locked, "home"), "HOME cannot be inspected"),
-                ("KPR_RELEASE_CHECKOUT", os.path.join(locked, "release"), "the release checkout cannot be inspected")):
+                ("DODI_RELEASE_CHECKOUT", os.path.join(locked, "release"), "the release checkout cannot be inspected")):
             os.chmod(locked, 0)
             before = h.snapshot()
             rc, out = h.run(env={var: value})
@@ -2549,7 +2549,7 @@ def runtime_line(out, name):
 
 @case
 def no_credential_from_settings():
-    """KPR_RELEASE_CHECKOUT, relative (quoted, cut at 80) and absolute but
+    """DODI_RELEASE_CHECKOUT, relative (quoted, cut at 80) and absolute but
     naming nothing (printed in full), and HOME naming no directory (quoted,
     cut at 80): each refuses as today, with no leak, the over-limit and
     space forms included."""
@@ -2557,14 +2557,14 @@ def no_credential_from_settings():
     try:
         rows = []
         for userinfo in (CRED, LONG_CRED):
-            rows.append(("KPR_RELEASE_CHECKOUT relative", "KPR_RELEASE_CHECKOUT", userinfo,
+            rows.append(("DODI_RELEASE_CHECKOUT relative", "DODI_RELEASE_CHECKOUT", userinfo,
                          "rel/" + cred_url(userinfo, "/release"),
-                         "KPR_RELEASE_CHECKOUT is not an absolute path (rel/https://[redacted]@host.invalid/release)"))
+                         "DODI_RELEASE_CHECKOUT is not an absolute path (rel/https://[redacted]@host.invalid/release)"))
             rows.append(("HOME names no directory", "HOME", userinfo,
                          os.path.join(h.tmp, cred_url(userinfo, "/home")), "names no directory"))
         for userinfo in (CRED, "kpr 1105 user:" + SECRET, LONG_CRED):
             value = os.path.join(h.tmp, cred_url(userinfo, "/release"))
-            rows.append(("KPR_RELEASE_CHECKOUT missing", "KPR_RELEASE_CHECKOUT", userinfo, value,
+            rows.append(("DODI_RELEASE_CHECKOUT missing", "DODI_RELEASE_CHECKOUT", userinfo, value,
                          "the release checkout %s is missing" % os.path.join(h.tmp, cred_url("[redacted]", "/release"))))
         for label, var, userinfo, value, needle in rows:
             label = "%s (%d-character userinfo)" % (label, len(userinfo))
@@ -2717,7 +2717,7 @@ def no_credential_from_uninspectable_root():
 
 @case
 def no_credential_from_uninspectable_settings():
-    """HOME and KPR_RELEASE_CHECKOUT the run cannot inspect are quoted in
+    """HOME and DODI_RELEASE_CHECKOUT the run cannot inspect are quoted in
     inspected()'s reason (shown(), cut at 160): each refuses as today (never
     "missing"), with [redacted] and no leak, the over-limit form included."""
     h, c1, c2, c3 = standard()
@@ -2728,7 +2728,7 @@ def no_credential_from_uninspectable_settings():
         for userinfo in (CRED, LONG_CRED):
             for var, tail_, needle in (
                     ("HOME", "/home", "HOME cannot be inspected: %s/https://[redacted]@" % locked),
-                    ("KPR_RELEASE_CHECKOUT", "/release", "the release checkout cannot be inspected: %s/https://[redacted]@"
+                    ("DODI_RELEASE_CHECKOUT", "/release", "the release checkout cannot be inspected: %s/https://[redacted]@"
                      % locked)):
                 label = "uninspectable %s (%d-character userinfo)" % (var, len(userinfo))
                 os.chmod(locked, 0)

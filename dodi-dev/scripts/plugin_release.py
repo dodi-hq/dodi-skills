@@ -24,7 +24,7 @@ the release checkout, and the three runtimes.
   only). A check is a point in time; the person running the release keeps
   the host from dispatching until the last line.
 - **Paths are compared resolved, by identity:** every path the run compares
-  or acts on (HOME, KPR_RELEASE_CHECKOUT, the runtimes' homes, marketplace
+  or acts on (HOME, DODI_RELEASE_CHECKOUT, the runtimes' homes, marketplace
   sources, installed roots, the checkout's top) is its realpath, so
   `<dir>/link/..` is where the link leads, never `<dir>`; two resolved paths
   are the same place when the file system says so (the same device and
@@ -86,7 +86,7 @@ REPOSITORY = "dodi-hq/dodi-skills"
 GITHUB_HOST = "github.com"
 IDENTITY = "may-dodi"
 TAG_PREFIX = "dodi-dev-v"
-TAGGER = {"name": "dodi-dev plugin-release", "email": "plugin-release@keepur.invalid"}
+TAGGER = {"name": "dodi-dev plugin-release", "email": "plugin-release@dodi-dev.invalid"}
 MANIFESTS = (
     ".claude-plugin/marketplace.json",
     "dodi-dev/.claude-plugin/plugin.json",
@@ -1289,17 +1289,17 @@ def leg_problems(paths):
 # --- settings, lock, identity ------------------------------------------------------
 
 def release_checkout():
-    """KPR_RELEASE_CHECKOUT: empty counts as unset (the default under HOME);
+    """DODI_RELEASE_CHECKOUT: empty counts as unset (the default under HOME);
     any other value must pass the path boundary, or the run refuses. The run
     acts on the directory the value actually names (acted_on()), never on a
     lexical normalization of it."""
-    value = os.environ.get("KPR_RELEASE_CHECKOUT", "")
+    value = os.environ.get("DODI_RELEASE_CHECKOUT", "")
     if value == "":
-        return acted_on(os.path.join(home_dir(), ".keepur", "release"))
+        return acted_on(os.path.join(home_dir(), ".dodi-dev", "release"))
     problem = path_problem(value)
     if problem:
-        raise Refused("KPR_RELEASE_CHECKOUT %s (%s); set it to the release checkout's absolute path, or unset it for "
-                      "~/.keepur/release" % (problem, shown(value, 80)))
+        raise Refused("DODI_RELEASE_CHECKOUT %s (%s); set it to the release checkout's absolute path, or unset it for "
+                      "~/.dodi-dev/release" % (problem, shown(value, 80)))
     return acted_on(value)
 
 
@@ -1307,7 +1307,7 @@ def take_lock():
     """The per-host run lock (flock: the OS releases it if the holder dies).
     A home or lock file the run cannot set up (not a directory, no access)
     is a refusal, decided before any write but the lock file itself."""
-    home = os.path.join(home_dir(), ".keepur")
+    home = os.path.join(home_dir(), ".dodi-dev")
     path = os.path.join(home, "plugin-release.lock")
     try:
         os.makedirs(home, mode=0o700, exist_ok=True)

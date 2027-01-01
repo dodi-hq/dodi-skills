@@ -10,8 +10,8 @@
 #   plugin-release.sh --check   the same preflight, then what a run would do;
 #                               its only write is the fetch
 #
-# The run acts on the release checkout KPR_RELEASE_CHECKOUT names (absolute;
-# default ~/.keepur/release; no legacy fallback), never on this script's own
+# The run acts on the release checkout DODI_RELEASE_CHECKOUT names (absolute;
+# default ~/.dodi-dev/release; no legacy fallback), never on this script's own
 # location, so it runs from any copy: an installed plugin root it replaces,
 # or a checkout at origin/main. The rules live in plugin_release.py.
 #
